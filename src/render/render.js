@@ -88,12 +88,20 @@ export function createRenderer(canvas) {
     const ball = new THREE.Mesh(G.sphere, mat(0xff8a3c)); ball.scale.setScalar(0.32); ball.position.set(2.6, 0.32, 2.2); penGroup.add(ball);
     [[3.6, -3.2, 0xf2f2f2], [-1.2, 4.3, 0xffd447], [4.6, 0.6, 0xff8fa3], [-4.6, 1.8, 0xc79bff], [0.8, -4.8, 0xf2f2f2]].forEach(([x, z, col]) => {
       const st = new THREE.Mesh(G.cyl, mat(0x3f9a4a)); st.scale.set(0.03, 0.3, 0.03); st.position.set(x, 0.15, z); const f = new THREE.Mesh(G.small, mat(col)); f.scale.setScalar(0.13); f.position.set(x, 0.34, z); penGroup.add(st, f); });
+    const hx = CFG.pen.hut.x, hz = CFG.pen.hut.z; // the hut: extra creatures rest inside
+    const hb = new THREE.Mesh(G.cyl, mat(0xd9b27a)); hb.scale.set(1.1, 1.1, 1.1); hb.position.set(hx, 0.55, hz);
+    const hr = new THREE.Mesh(G.cone, mat(0xc0503c)); hr.scale.set(1.5, 1.1, 1.5); hr.position.set(hx, 1.65, hz);
+    const hd = new THREE.Mesh(G.cyl, mat(0x4a3320)); hd.scale.set(0.42, 0.75, 0.42); hd.position.set(hx - 0.62, 0.38, hz + 0.62); penGroup.add(hb, hr, hd);
     const rock = new THREE.Mesh(G.small, mat(0x9aa3ad)); rock.scale.set(0.7, 0.45, 0.6); rock.position.set(-4.2, 0.2, -4.3); penGroup.add(rock); }
   const oMeshes = new Map();
+  let hutLabel = null, hutN = -1;
+  const selRing = new THREE.Mesh(new THREE.RingGeometry(0.9, 1.12, 30), new THREE.MeshBasicMaterial({ color: 0xffd447, side: THREE.DoubleSide })); selRing.rotation.x = -Math.PI / 2; selRing.visible = false; scene.add(selRing);
   const v3 = new THREE.Vector3();
   function pick(cx, cy, s) { let best = null, bd = 60;
-    for (const e of s.out) { if ((e.place === 'pen') !== (s.view === 'pen')) continue; v3.set(e.x, 0.6 * e.size, e.z).project(camera);
-      const d = Math.hypot((v3.x + 1) / 2 * window.innerWidth - cx, (1 - v3.y) / 2 * window.innerHeight - cy); if (d < bd) { bd = d; best = e.cardId; } }
+    const far = (x, y, z) => { v3.set(x, y, z).project(camera); return Math.hypot((v3.x + 1) / 2 * window.innerWidth - cx, (1 - v3.y) / 2 * window.innerHeight - cy); };
+    if (s.view !== 'pen') bd = 44;
+    for (const e of s.out) { if ((e.place === 'pen') !== (s.view === 'pen')) continue; const d = far(e.x, 0.6 * e.size, e.z); if (d < bd) { bd = d; best = e.id; } }
+    if (!best && s.view === 'pen' && far(CFG.pen.hut.x, 0.8, CFG.pen.hut.z) < 60) return 'hut';
     return best; }
 
   function build(s) {
@@ -129,14 +137,20 @@ export function createRenderer(canvas) {
     world.visible = player.visible = !penView; penGroup.visible = penView;
     if (penView) { // frame the whole pen whatever the screen shape
       const vt = Math.tan(CFG.camera.fov * Math.PI / 360), need = CFG.pen.radius + 1.2;
-      const dist = Math.max(need * 0.98 / vt, need / (vt * camera.aspect)); labelK = Math.max(1, dist / 17);
+      const dist = Math.max(need * 0.98 / vt, need / (vt * camera.aspect)); labelK = 1 + Math.max(0, dist / 17 - 1) * 0.45; scene.fog.near = dist * 1.3; scene.fog.far = dist * 3;
       camera.position.set(0, dist * 0.8, dist * 0.6); camera.lookAt(0, 0, 0.4);
     } else { // pull the camera back on tall (portrait) screens so you can see to the sides
       const k = camera.aspect < 1 ? 1.55 : (camera.aspect > 2 ? 0.8 : 1);
-      camera.position.set(p.x, CFG.camera.height * k, p.z + CFG.camera.back * k); camera.lookAt(p.x, 0.5, p.z - 1); labelK = 1; }
+      camera.position.set(p.x, CFG.camera.height * k, p.z + CFG.camera.back * k); camera.lookAt(p.x, 0.5, p.z - 1); labelK = 1; scene.fog.near = 30 * k; scene.fog.far = 60 * k; }
     const seen = new Set();
-    for (const e of s.out) { seen.add(e.cardId);
-      let v = oMeshes.get(e.cardId); if (!v) { v = buildCreature(e, true); oMeshes.set(e.cardId, v); }
+    const nRest = penView ? Object.values(s.owned).filter(r => r.where === 'pen' && !r.active).length : 0;
+    if (nRest !== hutN) { hutN = nRest; if (hutLabel) penGroup.remove(hutLabel); hutLabel = null;
+      if (nRest > 0) { hutLabel = textSprite(`+${nRest} resting`, '#1d2433', '#ffd447'); hutLabel.position.set(CFG.pen.hut.x, 2.9, CFG.pen.hut.z); penGroup.add(hutLabel); } }
+    if (hutLabel) hutLabel.scale.set(2.6 * labelK, 0.82 * labelK, 1);
+    selRing.visible = false;
+    for (const e of s.out) { seen.add(e.id);
+      let v = oMeshes.get(e.id); if (!v) { v = buildCreature(e, true); oMeshes.set(e.id, v); }
+      if (e.id === s.selected && (e.place === 'pen') === penView) { selRing.visible = true; selRing.position.set(e.x, 0.07, e.z); selRing.scale.setScalar(e.size * (1 + Math.sin(s.t * 6) * 0.06)); }
       v.g.visible = (e.place === 'pen') === penView; v.g.position.set(e.x, 0, e.z); v.inner.rotation.y = e.dir;
       const nap = e.state === 'nap';
       v.inner.position.y = e.hopT > 0 ? Math.abs(Math.sin(e.hopT * 12)) * 0.45 : (e.moving ? Math.abs(Math.sin(s.t * (e.state === 'chase' || e.state === 'run' ? 13 : 8) + e.seed)) * 0.13 : 0);

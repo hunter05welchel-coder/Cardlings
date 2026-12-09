@@ -25,7 +25,7 @@ export const CFG = {
     alien:     { species: ['Glorp', 'Zenyth', 'Oculon'], hue: [0.78, 0.5, 0.88] },
     fungus:    { species: ['Sporeling', 'Capkin', 'Mycel'], hue: [0.0, 0.1, 0.33] },
   },
-  pen: { radius: 6.5, max: 6, followMax: 3, walkSpeed: 1.4, chaseSpeed: 3.6, followGap: 1.7 },
+  pen: { radius: 7.5, active: 14, selectTime: 10, hut: { x: 4.8, z: -4.6 }, followMax: 3, walkSpeed: 1.4, chaseSpeed: 3.6, followGap: 1.7 },
   camera: { height: 17, back: 11, fov: 46 },
   toastTime: 3.2,
 };

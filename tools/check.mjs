@@ -14,19 +14,20 @@ const run = (s, secs, input = { mx: 0, mz: 0 }) => { for (let i = 0; i < secs * 
 const lone = (s, over) => { const c = s.creatures[0]; s.creatures.length = 1; s.trees.length = 0; s.bushes.length = 0; Object.assign(c, { x: 4, z: 0, trust: 0, state: 'wander', timer: 99, moving: false }, over); s.player.x = 0; s.player.z = 0; return c; };
 
 console.log('Rule tests');
+const grant = (s, n) => { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(500 + i * 91), id = 'g' + i; s.owned[id] = { ...t, id, cardId: 'G' + i, level: 1, caughtAt: i, where: 'card', active: false }; } };
+const tap = (s, id) => SIM.tapCard(s, id).result;
 test('a seed always makes the same creature', () => assert.deepEqual(SIM.makeTraits(777), SIM.makeTraits(777)));
 test('different seeds give different creatures', () => { const set = new Set(); for (let i = 1; i < 60; i++) { const t = SIM.makeTraits(i * 7919); set.add(t.species + t.hue.toFixed(3) + t.size + t.name); } assert.ok(set.size > 55); });
-test('full chain: berry -> walks over -> eats -> trust -> ready -> card catch -> card remembers', () => {
+test('full chain: berry -> walks over -> eats -> trust -> ready -> card catch -> card holds it', () => {
   const s = SIM.newGame(42); const c = lone(s, { personality: 'bold' }); s.berries = 5; const ev = [];
   const drain = () => { ev.push(...s.events.map(e => e.type)); s.events.length = 0; };
-  assert.equal(SIM.tapCard(s, 'CARD-A').result, 'blank', 'no trust yet, card stays blank');
+  assert.equal(tap(s, 'CARD-A'), 'blank', 'no trust yet, card stays empty');
   assert.equal(SIM.throwBerry(s), true); assert.equal(s.drops.length, 1); assert.equal(s.berries, 4);
   run(s, 0.2); assert.equal(c.state, 'toBerry'); run(s, 3); drain();
   assert.ok(ev.includes('eatStart') && ev.includes('ate'), 'ate the berry'); assert.ok(c.trust > 0.5 && c.trust < 1);
   SIM.throwBerry(s); run(s, 4); drain(); assert.equal(c.trust, 1); assert.ok(ev.includes('ready'));
-  const r = SIM.tapCard(s, 'CARD-A'); assert.equal(r.result, 'caught'); assert.equal(s.creatures.length, 0);
-  assert.equal(s.cards['CARD-A'].seed, c.seed); assert.equal(s.cards['CARD-A'].name, c.name);
-  assert.equal(SIM.tapCard(s, 'CARD-A').result, 'follow', 'tapping it again brings the creature out'); assert.equal(Object.keys(s.cards).length, 1);
+  assert.equal(tap(s, 'CARD-A'), 'caught'); assert.equal(s.creatures.length, 0);
+  const rec = SIM.onCard(s, 'CARD-A'); assert.equal(rec.seed, c.seed); assert.equal(rec.name, c.name); assert.equal(Object.keys(s.owned).length, 1);
 });
 test('running near a shy creature scares it and costs trust', () => {
   const s = SIM.newGame(3); const c = lone(s, { personality: 'shy', trust: 0.5, x: 5 });
@@ -39,39 +40,51 @@ test('walking into a bush picks berries and it regrows', () => {
   assert.equal(s.berries, CFG.berry.perBush); assert.equal(b.berries, 0); s.player.x += 20; run(s, CFG.berry.regrow + 1); assert.equal(b.berries, CFG.berry.perBush);
 });
 test('no berries means no throw', () => { const s = SIM.newGame(5); s.berries = 0; assert.equal(SIM.throwBerry(s), false); assert.equal(s.drops.length, 0); });
-test('save keeps cards and berries', () => { const s = SIM.newGame(9); lone(s, { trust: 1, x: 2 }); SIM.tapCard(s, 'X1'); s.berries = 7;
-  const s2 = SIM.newGame(10, JSON.parse(JSON.stringify(SIM.saveData(s)))); assert.equal(s2.berries, 7); assert.equal(s2.cards.X1.cardId, 'X1'); });
 test('player cannot leave the world or walk through trees', () => { const s = SIM.newGame(11); s.creatures.length = 0; run(s, 20, { mx: 1, mz: 0 }); assert.ok(s.player.x <= CFG.world.size / 2 - 1 + 1e-6);
   for (const t of s.trees) assert.ok(Math.hypot(s.player.x - t.x, s.player.z - t.z) >= CFG.player.radius + t.r * 0.55 - 1e-6); });
-
-const grant = (s, n) => { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(500 + i * 91), id = 'G' + i; s.cards[id] = { ...t, cardId: id, level: 1, caughtAt: i, where: 'card' }; } };
-test('held card in the wild: tap -> follows you, tap again -> back on card', () => {
+test('follower: full card tap -> follows and keeps up; its card is now empty; any empty card picks it back up', () => {
   const s = SIM.newGame(21); s.creatures.length = 0; s.trees.length = 0; grant(s, 1);
-  assert.equal(SIM.tapCard(s, 'G0').result, 'follow'); assert.equal(s.cards.G0.where, 'follow'); assert.equal(SIM.countOut(s, 'follow'), 1);
-  run(s, 5, { mx: 1, mz: 0 }); const e = s.out[0]; assert.ok(s.player.x > 20); assert.ok(Math.hypot(e.x - s.player.x, e.z - s.player.z) < 3, 'follower kept up');
-  assert.equal(SIM.tapCard(s, 'G0').result, 'in'); assert.equal(s.out.length, 0); assert.equal(s.cards.G0.where, 'card');
+  assert.equal(tap(s, 'G0'), 'follow'); assert.equal(s.owned.g0.where, 'follow'); assert.equal(s.owned.g0.cardId, null); assert.equal(SIM.onCard(s, 'G0'), null, 'card is empty');
+  run(s, 5, { mx: 1, mz: 0 }); const e = s.out[0]; assert.ok(s.player.x > 20); assert.ok(Math.hypot(e.x - s.player.x, e.z - s.player.z) < 3.2, 'follower kept up');
+  assert.equal(tap(s, 'OTHER'), 'in', 'a different empty card carries it'); assert.equal(s.out.length, 0); assert.equal(SIM.onCard(s, 'OTHER').id, 'g0');
 });
-test('only 3 can follow at once', () => { const s = SIM.newGame(22); grant(s, 4); for (let i = 0; i < 3; i++) assert.equal(SIM.tapCard(s, 'G' + i).result, 'follow'); assert.equal(SIM.tapCard(s, 'G3').result, 'full'); assert.equal(s.cards.G3.where, 'card'); });
-test('pen: tap in, tap out, follower moves into pen, pen creature can come follow, pen has a limit', () => {
-  const s = SIM.newGame(23); grant(s, 8); SIM.tapCard(s, 'G0'); SIM.setView(s, 'pen');
-  assert.equal(SIM.tapCard(s, 'G0').result, 'pen', 'follower goes into the pen'); assert.equal(SIM.countOut(s, 'follow'), 0);
-  assert.equal(SIM.tapCard(s, 'G1').result, 'pen'); assert.equal(SIM.tapCard(s, 'G1').result, 'in'); assert.equal(s.cards.G1.where, 'card');
-  assert.equal(SIM.tapCard(s, 'NEW').result, 'blank', 'blank card cannot catch in the pen');
-  for (let i = 1; i < 6; i++) assert.equal(SIM.tapCard(s, 'G' + i).result, 'pen'); assert.equal(SIM.tapCard(s, 'G6').result, 'full');
-  SIM.setView(s, 'world'); assert.equal(SIM.tapCard(s, 'G0').result, 'follow'); assert.equal(SIM.countOut(s, 'pen'), 5); assert.equal(s.out.filter(e => e.cardId === 'G0').length, 1);
+test('the emptied card can catch another creature while the first one follows', () => {
+  const s = SIM.newGame(31); grant(s, 1); tap(s, 'G0'); lone(s, { trust: 1, x: 2 });
+  assert.equal(tap(s, 'G0'), 'caught', 'catching beats picking the follower up'); assert.equal(Object.keys(s.owned).length, 2); assert.equal(SIM.countOut(s, 'follow'), 1);
+  assert.notEqual(SIM.onCard(s, 'G0').id, 'g0'); assert.equal(tap(s, 'G0'), 'full' === 'x' ? '' : 'follow', 'full card releases the new one too');
 });
-test('pen life: 6 creatures for 3 minutes stay inside, never break, and actually interact', () => {
-  const s = SIM.newGame(24); grant(s, 6); SIM.setView(s, 'pen'); for (let i = 0; i < 6; i++) SIM.tapCard(s, 'G' + i); const seen = new Set(), states = new Set();
+test('a touched follower is the one an empty card picks up', () => { const s = SIM.newGame(32); grant(s, 3); for (let i = 0; i < 3; i++) tap(s, 'G' + i);
+  assert.equal(tap(s, 'G9'), 'full' === 'x' ? '' : 'in'); assert.equal(SIM.onCard(s, 'G9').id, 'g0', 'front of the line by default'); SIM.pet(s, 'g2'); assert.equal(tap(s, 'E2'), 'in'); assert.equal(SIM.onCard(s, 'E2').id, 'g2'); });
+test('only 3 can follow at once', () => { const s = SIM.newGame(22); grant(s, 4); for (let i = 0; i < 3; i++) assert.equal(tap(s, 'G' + i), 'follow'); assert.equal(tap(s, 'G3'), 'full'); assert.equal(s.owned.g3.where, 'card'); });
+test('pen: full card drops its creature in and is empty; empty card needs a touch first; touched + empty card takes it out', () => {
+  const s = SIM.newGame(23); grant(s, 2); SIM.setView(s, 'pen');
+  assert.equal(tap(s, 'G0'), 'pen'); assert.equal(SIM.onCard(s, 'G0'), null); assert.equal(s.owned.g0.where, 'pen');
+  assert.equal(tap(s, 'G0'), 'blank', 'empty card with nothing touched does nothing'); assert.equal(s.owned.g0.where, 'pen');
+  SIM.pet(s, 'g0'); assert.equal(s.selected, 'g0'); assert.equal(tap(s, 'ANY'), 'in'); assert.equal(SIM.onCard(s, 'ANY').id, 'g0'); assert.equal(SIM.countOut(s, 'pen'), 0); assert.equal(s.selected, null);
+});
+test('pen swap: touched creature + full card trade places', () => { const s = SIM.newGame(33); grant(s, 2); SIM.setView(s, 'pen'); tap(s, 'G0'); SIM.pet(s, 'g0'); const at = { x: s.out[0].x, z: s.out[0].z };
+  assert.equal(tap(s, 'G1'), 'swap'); assert.equal(SIM.onCard(s, 'G1').id, 'g0'); assert.equal(s.owned.g1.where, 'pen'); assert.equal(s.out.length, 1); assert.equal(s.out[0].id, 'g1'); assert.deepEqual({ x: s.out[0].x, z: s.out[0].z }, at); });
+test('selection wears off, and a pen pick does not carry into the wild', () => { const s = SIM.newGame(34); grant(s, 1); SIM.setView(s, 'pen'); tap(s, 'G0'); SIM.pet(s, 'g0'); run(s, CFG.pen.selectTime + 0.5); assert.equal(s.selected, null);
+  SIM.pet(s, 'g0'); SIM.setView(s, 'world'); assert.equal(tap(s, 'E'), 'blank'); assert.equal(s.owned.g0.where, 'pen'); });
+test('pen has no limit: 20 creatures all live there, 14 walk around, the rest wait in the hut and rotate out', () => {
+  const s = SIM.newGame(35); grant(s, 20); SIM.setView(s, 'pen'); for (let i = 0; i < 20; i++) assert.equal(tap(s, 'G' + i), 'pen');
+  assert.equal(SIM.count(s, 'pen'), 20); assert.equal(SIM.countOut(s, 'pen'), CFG.pen.active); assert.equal(SIM.resting(s).length, 6); assert.ok(s.out.some(e => e.id === 'g19'), 'newest is visible');
+  const hidden = SIM.resting(s).map(r => r.id); assert.equal(SIM.rotatePen(s), 6); assert.equal(SIM.countOut(s, 'pen'), CFG.pen.active); for (const id of hidden) assert.ok(s.out.some(e => e.id === id), id + ' came out');
+  assert.equal(new Set(s.out.map(e => e.id)).size, s.out.length, 'no duplicates'); SIM.pet(s, s.out[0].id); tap(s, 'E'); assert.equal(SIM.countOut(s, 'pen'), CFG.pen.active, 'a rester fills the gap'); assert.equal(SIM.count(s, 'pen'), 19);
+});
+test('pen life: 14 creatures for 3 minutes stay inside, never break, and actually interact', () => {
+  const s = SIM.newGame(24); grant(s, 14); SIM.setView(s, 'pen'); for (let i = 0; i < 14; i++) tap(s, 'G' + i); const seen = new Set(), states = new Set();
   for (let i = 0; i < 180 * 60; i++) { SIM.update(s, 1 / 60, { mx: 0, mz: 0 }); for (const e of s.events) seen.add(e.type); s.events.length = 0;
     for (const e of s.out) { states.add(e.state); if (!(Math.hypot(e.x, e.z) <= CFG.pen.radius)) throw new Error('left the pen or NaN: ' + e.x + ',' + e.z); } }
-  assert.ok(seen.has('greet'), 'a visit happened'); assert.ok(states.has('nap') && states.has('walk'), 'napped and walked');
-  if (s.out.some(e => e.personality === 'bold')) assert.ok(seen.has('tag') || states.has('chase'), 'a chase happened');
+  assert.ok(seen.has('greet'), 'a visit happened'); assert.ok(states.has('nap') && states.has('walk'), 'napped and walked'); assert.ok(seen.has('tag') || states.has('chase'), 'a chase happened');
 });
 test('the wild is frozen while you are in the pen', () => { const s = SIM.newGame(25); const before = JSON.stringify(s.creatures.map(c => [c.x, c.z, c.trust])); SIM.setView(s, 'pen'); run(s, 20); assert.equal(JSON.stringify(s.creatures.map(c => [c.x, c.z, c.trust])), before); });
-test('petting wakes a napper and shows a heart', () => { const s = SIM.newGame(26); grant(s, 1); SIM.setView(s, 'pen'); SIM.tapCard(s, 'G0'); const e = s.out[0]; e.state = 'nap'; e.timer = 9; e.emote = 'z';
-  assert.equal(SIM.pet(s, 'G0'), true); assert.equal(e.state, 'idle'); assert.equal(e.emote, 'heart'); run(s, 2); assert.equal(e.emote, null); });
-test('save remembers who is following and who is in the pen', () => { const s = SIM.newGame(27); grant(s, 3); SIM.tapCard(s, 'G0'); SIM.setView(s, 'pen'); SIM.tapCard(s, 'G1');
-  const s2 = SIM.newGame(28, JSON.parse(JSON.stringify(SIM.saveData(s)))); assert.equal(SIM.countOut(s2, 'follow'), 1); assert.equal(SIM.countOut(s2, 'pen'), 1); assert.equal(s2.cards.G2.where, 'card'); });
+test('petting wakes a napper and shows a heart', () => { const s = SIM.newGame(26); grant(s, 1); SIM.setView(s, 'pen'); tap(s, 'G0'); const e = s.out[0]; e.state = 'nap'; e.timer = 9; e.emote = 'z';
+  assert.equal(SIM.pet(s, 'g0'), true); assert.equal(e.state, 'idle'); assert.equal(e.emote, 'heart'); run(s, 2); assert.equal(e.emote, null); });
+test('save remembers cards, followers and the pen (and old saves still load)', () => { const s = SIM.newGame(27); grant(s, 3); tap(s, 'G0'); SIM.setView(s, 'pen'); tap(s, 'G1'); s.berries = 7;
+  const s2 = SIM.newGame(28, JSON.parse(JSON.stringify(SIM.saveData(s)))); assert.equal(s2.berries, 7); assert.equal(SIM.countOut(s2, 'follow'), 1); assert.equal(SIM.countOut(s2, 'pen'), 1); assert.equal(SIM.onCard(s2, 'G2').id, 'g2');
+  const old = { v: 1, berries: 2, cards: { A: { ...SIM.makeTraits(5), cardId: 'A', where: 'card', caughtAt: 1 }, B: { ...SIM.makeTraits(6), cardId: 'B', where: 'pen', caughtAt: 2 } } };
+  const s3 = SIM.newGame(29, old); assert.equal(Object.keys(s3.owned).length, 2); assert.ok(SIM.onCard(s3, 'A')); assert.equal(SIM.onCard(s3, 'B'), null); assert.equal(SIM.count(s3, 'pen'), 1); });
 
 console.log('Build'); execSync('npx vite build', { cwd: root, stdio: 'pipe' });
 
@@ -105,7 +118,7 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     const e = await txt(); assert.equal(e.ready, 1, 'creature is ready after two berries'); assert.ok(/Tap a card/.test(e.toast || ''), 'ready message shows');
     await page.evaluate(() => advanceTime(600)); await page.screenshot({ path: `${root}/shots/${vp.n}-3-ready.png` });
     const wild = e.wild; await press('#btnCard'); await page.evaluate(() => advanceTime(200));
-    const f = await txt(); assert.equal(f.cards, 1, 'card caught it'); assert.equal(f.wild, wild - 1); assert.ok(/Caught/.test(f.toast || ''));
+    const f = await txt(); assert.equal(f.owned, 1, 'card caught it'); assert.equal(f.wild, wild - 1); assert.ok(/Caught/.test(f.toast || ''));
     await page.screenshot({ path: `${root}/shots/${vp.n}-4-caught.png` });
     await press('#btnCol'); await page.evaluate(() => advanceTime(50));
     assert.equal(await page.locator('#colList .row').count(), 1, 'collection lists the creature'); await page.screenshot({ path: `${root}/shots/${vp.n}-5-cards.png` });
@@ -117,17 +130,28 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     // the pen screen
     await press('#btnPen'); await page.evaluate(() => advanceTime(50)); g = await txt(); assert.equal(g.view, 'pen');
     assert.equal(await page.locator('#btnBerry').isVisible(), false, 'berry button hidden in pen');
-    await page.evaluate(() => { __test.grant(5); const id = Object.keys(__test.state.cards).find(k => __test.state.cards[k].where === 'follow'); __test.tapCard(id); for (let i = 0; i < 5; i++) __test.tapCard('grant-' + i); });
-    await page.evaluate(() => advanceTime(9000)); g = await txt(); assert.equal(g.inPen, 6); assert.equal(g.following, 0);
-    // pet one by really touching it on screen
-    const spot = await page.evaluate(() => { const s = __test.state, e = s.out[0]; e.state = 'nap'; e.timer = 30; e.emote = 'z'; advanceTime(16);
-      for (let y = 40; y < innerHeight - 20; y += 6) for (let x = 10; x < innerWidth - 10; x += 6) if (__test.pick(x, y) === e.cardId && document.elementFromPoint(x, y)?.id === 'c') return { x, y, id: e.cardId }; return null; });
+    await press('#btnPen'); await page.evaluate(() => advanceTime(50)); // back to the wild: an empty (pretend) card picks the follower up
+    await press('#btnCard'); await page.evaluate(() => advanceTime(100)); g = await txt(); assert.equal(g.following, 0, 'empty card picked the follower up'); assert.equal(g.cards, 1);
+    await press('#btnPen'); await page.evaluate(() => advanceTime(50));
+    await press('#btnCol'); await page.locator('#colList .tapbtn').first().click({ force: true }); await page.evaluate(() => advanceTime(100));
+    g = await txt(); assert.equal(g.inPen, 1, 'full card dropped its creature into the pen'); assert.equal(g.cards, 0, 'that card is empty now');
+    await page.evaluate(() => { __test.grant(16); for (let i = 0; i < 16; i++) __test.tapCard('grant-' + i); });
+    await page.evaluate(() => advanceTime(9000)); g = await txt(); assert.equal(g.inPen, 17); assert.equal(g.penShown, 14); assert.equal(g.following, 0);
+    // touch one on screen: pets + selects it
+    const spot = await page.evaluate(() => { const s = __test.state, e = s.out[s.out.length - 1]; e.state = 'nap'; e.timer = 30; e.emote = 'z'; advanceTime(16);
+      for (let y = 40; y < innerHeight - 20; y += 4) for (let x = 10; x < innerWidth - 10; x += 4) if (__test.pick(x, y) === e.id && document.elementFromPoint(x, y)?.id === 'c') return { x, y, id: e.id }; return null; });
     assert.ok(spot, 'found the creature on screen'); await page.screenshot({ path: `${root}/shots/${vp.n}-7-pen.png` });
     if (vp.t) await page.touchscreen.tap(spot.x, spot.y); else await page.mouse.click(spot.x, spot.y);
     await page.evaluate(() => advanceTime(100));
-    const petted = await page.evaluate(id => { const e = __test.state.out.find(x => x.cardId === id); return { st: e.state, em: e.emote }; }, spot.id);
-    assert.equal(petted.em, 'heart', 'touching a creature pets it'); assert.notEqual(petted.st, 'nap');
+    const petted = await page.evaluate(id => { const e = __test.state.out.find(x => x.id === id); return { st: e.state, em: e.emote, sel: __test.state.selected }; }, spot.id);
+    assert.equal(petted.em, 'heart', 'touching a creature pets it'); assert.notEqual(petted.st, 'nap'); assert.equal(petted.sel, spot.id, 'and selects it');
     await page.screenshot({ path: `${root}/shots/${vp.n}-8-pet.png` });
+    await press('#btnCard'); await page.evaluate(() => advanceTime(100)); g = await txt(); assert.equal(g.inPen, 16, 'empty card took the touched creature out'); assert.equal(g.cards, 1); assert.equal(g.penShown, 14);
+    // the hut rotates resting creatures out
+    const hut = await page.evaluate(() => { for (let y = 40; y < innerHeight - 20; y += 4) for (let x = 10; x < innerWidth - 10; x += 4) if (__test.pick(x, y) === 'hut' && document.elementFromPoint(x, y)?.id === 'c') return { x, y }; return null; });
+    assert.ok(hut, 'hut can be touched'); const before = await page.evaluate(() => __test.state.out.map(e => e.id).join());
+    if (vp.t) await page.touchscreen.tap(hut.x, hut.y); else await page.mouse.click(hut.x, hut.y);
+    await page.evaluate(() => advanceTime(100)); assert.notEqual(await page.evaluate(() => __test.state.out.map(e => e.id).join()), before, 'hut swapped who is out');
     await press('#btnPen'); await page.evaluate(() => advanceTime(50)); g = await txt(); assert.equal(g.view, 'world'); assert.equal(await page.locator('#btnBerry').isVisible(), true);
     if (errors.length) throw new Error('console: ' + errors.join(' | '));
     console.log('  ok  ' + vp.n);

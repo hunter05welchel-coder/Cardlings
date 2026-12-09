@@ -47,7 +47,8 @@ export function newGame(seed = 1, save = null) {
     player: { x: 0, z: 0, dir: 0, speed: 0 },
     trees: [], bushes: [], creatures: [], drops: [],
     berries: save?.berries ?? CFG.berry.start,
-    cards: save?.cards ?? {},            // cardId -> creature record (the card only supplies its ID)
+    owned: migrate(save),                // creatureId -> record. A card only holds a creature while where === 'card'.
+    selected: null, selT: 0, ownSeq: 1,
     toast: null, toastT: 0, events: [], respawnT: 0,
     view: 'world', out: [],             // out = caught creatures that are off their card (following you or in the pen)
   };
@@ -61,7 +62,8 @@ export function newGame(seed = 1, save = null) {
   }
   s.bushes[0].x = 3.5; s.bushes[0].z = -2.5; // one close to the start so the first minute teaches itself
   for (let i = 0; i < CFG.world.creatures; i++) spawnCreature(s, r);
-  for (const rec of Object.values(s.cards)) { if (!rec.where) rec.where = 'card'; if (rec.where !== 'card') addOut(s, rec, rec.where); }
+  let shown = 0;
+  for (const rec of Object.values(s.owned)) { if (rec.where === 'follow') addOut(s, rec, 'follow'); else if (rec.where === 'pen') { if (shown++ < CFG.pen.active) addOut(s, rec, 'pen'); else rec.active = false; } }
   return s;
 }
 
@@ -83,6 +85,7 @@ export function update(s, dt, input) {
   if (s.mode !== 'play') return;
   s.t += dt;
   if (s.toastT > 0) { s.toastT -= dt; if (s.toastT <= 0) s.toast = null; }
+  if (s.selT > 0) { s.selT -= dt; if (s.selT <= 0) s.selected = null; }
   if (s.view === 'pen') { updatePen(s, dt); return; }   // the wild is frozen while you watch the pen
   const C = CFG.creature, p = s.player;
 
@@ -199,47 +202,76 @@ export function nearestReady(s) {
   return best;
 }
 
-// ---------- creatures that are off their card ----------
-function addOut(s, rec, place) {
-  const a = s.r() * 6.283, rr = s.r() * (CFG.pen.radius - 1.5);
-  const e = { cardId: rec.cardId, place, family: rec.family, species: rec.species, hue: rec.hue, size: rec.size, personality: rec.personality,
-    shiny: rec.shiny, name: rec.name, seed: rec.seed, dir: a, state: 'idle', timer: 0.5 + s.r() * 2, emote: null, emoteT: 0, hopT: 0, moving: false, other: null,
-    x: place === 'pen' ? Math.cos(a) * rr : s.player.x - Math.sin(s.player.dir) * 1.5, z: place === 'pen' ? Math.sin(a) * rr : s.player.z - Math.cos(s.player.dir) * 1.5 };
-  s.out.push(e); rec.where = place; return e;
+// ---------- creatures and cards ----------
+// A creature is on a card, following you, or in the pen. A card is only "full" while a creature is on it,
+// so once a creature is out, that card is empty again and can catch or carry another.
+function migrate(save) {
+  if (!save) return {};
+  if (save.owned) return save.owned;
+  const owned = {}; let i = 0;               // v1 saves were keyed by card
+  for (const rec of Object.values(save.cards || {})) { const id = 'k' + (++i), where = rec.where || 'card'; owned[id] = { ...rec, id, where, cardId: where === 'card' ? rec.cardId : null }; }
+  return owned;
 }
-function removeOut(s, e, rec) { s.out.splice(s.out.indexOf(e), 1); for (const o of s.out) if (o.other === e) { o.other = null; o.state = 'idle'; o.timer = 0.5; } rec.where = 'card'; }
+const newId = s => { while (s.owned['k' + s.ownSeq]) s.ownSeq++; return 'k' + s.ownSeq; };
+export const onCard = (s, cardId) => Object.values(s.owned).find(r => r.where === 'card' && r.cardId === cardId) || null;
+export const count = (s, where) => Object.values(s.owned).filter(r => r.where === where).length;
+export const countOut = (s, place) => s.out.filter(e => e.place === place).length;
+export const resting = s => Object.values(s.owned).filter(r => r.where === 'pen' && !r.active);
+
+function addOut(s, rec, place, at = null) {
+  const a = s.r() * 6.283, rr = Math.sqrt(s.r()) * (CFG.pen.radius - 1.5);
+  const e = { id: rec.id, place, family: rec.family, species: rec.species, hue: rec.hue, size: rec.size, personality: rec.personality,
+    shiny: rec.shiny, name: rec.name, seed: rec.seed, dir: a, state: 'idle', timer: 0.5 + s.r() * 2, emote: null, emoteT: 0, hopT: 0, moving: false, other: null,
+    x: at ? at.x : place === 'pen' ? Math.cos(a) * rr : s.player.x - Math.sin(s.player.dir) * 1.5, z: at ? at.z : place === 'pen' ? Math.sin(a) * rr : s.player.z - Math.cos(s.player.dir) * 1.5 };
+  s.out.push(e); rec.where = place; rec.cardId = null; rec.active = place === 'pen';
+  if (place === 'pen') while (countOut(s, 'pen') > CFG.pen.active) { // newest is always visible; the one out longest goes to rest in the hut
+    const old = s.out.find(x => x.place === 'pen' && x !== e && x.id !== s.selected); if (!old) break; dropEntity(s, old); s.owned[old.id].active = false; }
+  return e;
+}
+function dropEntity(s, e) { s.out.splice(s.out.indexOf(e), 1); for (const o of s.out) if (o.other === e) { o.other = null; o.state = 'idle'; o.timer = 0.5; } }
+function putOnCard(s, rec, cardId) {
+  const e = s.out.find(x => x.id === rec.id), wasPen = rec.where === 'pen'; if (e) dropEntity(s, e);
+  rec.where = 'card'; rec.cardId = cardId; rec.active = false; if (s.selected === rec.id) s.selected = null;
+  if (wasPen) { const r = resting(s)[0]; if (r && countOut(s, 'pen') < CFG.pen.active) addOut(s, r, 'pen'); }
+}
+// Touch the hut: creatures resting inside trade places with the ones that have been out longest.
+export function rotatePen(s) {
+  if (s.mode !== 'play') return 0; const rest = resting(s), n = Math.min(rest.length, CFG.pen.active); if (!n) { say(s, 'Nobody is resting in the hut.'); return 0; }
+  for (let i = 0; i < n; i++) addOut(s, rest[i], 'pen', { x: CFG.pen.hut.x - 1.2, z: CFG.pen.hut.z + 1.2 });
+  emit(s, 'rotate'); say(s, `${n} came out of the hut.`); return n;
+}
 function tickEmote(e, dt) { if (e.hopT > 0) e.hopT -= dt; if (e.emoteT > 0) { e.emoteT -= dt; if (e.emoteT <= 0 && e.state !== 'nap') e.emote = null; } }
 const setEmote = (e, m, t = 1.6) => { e.emote = m; e.emoteT = t; };
-export const countOut = (s, place) => s.out.filter(e => e.place === place).length;
 
-export function setView(s, view) { if (s.mode !== 'play' || s.view === view) return; s.view = view; emit(s, 'view', { view }); }
+export function setView(s, view) { if (s.mode !== 'play' || s.view === view) return; s.view = view; s.selected = null; emit(s, 'view', { view }); }
 
 // The pen: nothing to manage, they just live. Bold ones start chases, curious ones visit, shy ones hang back.
 function updatePen(s, dt) {
   const P = CFG.pen, pen = s.out.filter(e => e.place === 'pen');
   const go = (e, tx, tz, sp) => { const d = Math.hypot(tx - e.x, tz - e.z); if (d < 0.05) return d; e.dir = Math.atan2(tx - e.x, tz - e.z);
     const st = Math.min(d, sp * dt); e.x += Math.sin(e.dir) * st; e.z += Math.cos(e.dir) * st; e.moving = true; return d; };
+  const roam = e => { const a = s.r() * 6.283, rr = Math.sqrt(s.r()) * (P.radius - 1); e.tx = Math.cos(a) * rr; e.tz = Math.sin(a) * rr; e.state = 'walk'; e.timer = 5; e.other = null; };
   for (const e of pen) {
     tickEmote(e, dt); e.timer -= dt; e.moving = false;
     const o = e.other;
     if (e.state === 'idle') {
       if (e.timer <= 0) {
         const r = s.r(), others = pen.filter(x => x !== e && x.state !== 'nap');
-        const social = { bold: 0.5, curious: 0.45, shy: 0.15 }[e.personality];
+        const social = { bold: 0.5, curious: 0.45, shy: 0.15 }[e.personality] * Math.min(1, 4 / (others.length || 1)); // big groups spread out instead of clumping
         if (r < 0.1) { e.state = 'nap'; e.timer = 4 + s.r() * 4; e.emote = 'z'; e.emoteT = 99; }
         else if (others.length && r < 0.1 + social) { e.other = others[Math.floor(s.r() * others.length)]; e.state = e.personality === 'bold' ? 'chase' : 'visit'; e.timer = 5; }
-        else { const a = s.r() * 6.283, rr = Math.sqrt(s.r()) * (P.radius - 1); e.tx = Math.cos(a) * rr; e.tz = Math.sin(a) * rr; e.state = 'walk'; e.timer = 4; }
+        else { roam(e); }
       }
     } else if (e.state === 'walk') { if (go(e, e.tx, e.tz, P.walkSpeed) < 0.15 || e.timer <= 0) { e.state = 'idle'; e.timer = 1 + s.r() * 2.5; }
     } else if (e.state === 'visit') {
       if (!o || e.timer <= 0) { e.state = 'idle'; e.timer = 1; e.other = null; }
       else if (go(e, o.x, o.z, P.walkSpeed * 1.4) < 1.3) { setEmote(e, 'heart'); if (o.state !== 'nap') setEmote(o, 'heart'); e.hopT = 0.5; emit(s, 'greet');
-        e.state = 'idle'; e.timer = 2 + s.r() * 2; e.other = null; }
+        roam(e); e.timer = 6; }
     } else if (e.state === 'chase') {
       if (!o || e.timer <= 0) { e.state = 'idle'; e.timer = 1.5; e.other = null; }
       else { const d = go(e, o.x, o.z, P.chaseSpeed);
         if (d < 3.2 && o.state !== 'run' && o.state !== 'nap') { o.state = 'run'; o.other = e; o.timer = 2.2; setEmote(o, 'bang', 0.9); }
-        if (d < 1.0) { setEmote(e, 'note'); setEmote(o, 'note'); e.hopT = o.hopT = 0.5; emit(s, 'tag'); e.state = 'idle'; e.timer = 2 + s.r() * 2; e.other = null;
+        if (d < 1.0) { setEmote(e, 'note'); setEmote(o, 'note'); e.hopT = o.hopT = 0.5; emit(s, 'tag'); roam(e);
           if (o.state === 'run') { o.state = 'idle'; o.timer = 1.5; o.other = null; } } }
     } else if (e.state === 'run') {
       if (!o || e.timer <= 0) { e.state = 'idle'; e.timer = 1; e.other = null; }
@@ -252,52 +284,55 @@ function updatePen(s, dt) {
   // don't stand inside each other
   for (let i = 0; i < pen.length; i++) for (let j = i + 1; j < pen.length; j++) { const a = pen[i], b = pen[j]; let dx = b.x - a.x, dz = b.z - a.z; const d = Math.hypot(dx, dz);
     if (d < 0.9 && d > 0.001) { const k = (0.9 - d) / 2 / d; a.x -= dx * k; a.z -= dz * k; b.x += dx * k; b.z += dz * k; } }
+  for (const e of pen) { const rc = Math.hypot(e.x, e.z), max = P.radius - 0.6; if (rc > max) { e.x *= max / rc; e.z *= max / rc; } }
 }
 
-export function pet(s, cardId) {
-  const e = s.out.find(x => x.cardId === cardId); if (!e || s.mode !== 'play') return false;
+// Touching a creature pets it and picks it as the one your next empty card will carry.
+export function pet(s, id) {
+  const e = s.out.find(x => x.id === id); if (!e || s.mode !== 'play') return false;
   if (e.state === 'nap') { e.state = 'idle'; e.timer = 1.5; }
-  setEmote(e, 'heart', 1.4); e.hopT = 0.6; emit(s, 'pet'); return true;
+  setEmote(e, 'heart', 1.4); e.hopT = 0.6; s.selected = id; s.selT = CFG.pen.selectTime; emit(s, 'pet'); return true;
 }
 
 // A card was tapped. The card gives us only its ID; everything else lives in the game.
 export function tapCard(s, cardId) {
   cardId = String(cardId || '').trim();
   if (!cardId || s.mode !== 'play') return { result: 'bad' };
-  const held = s.cards[cardId];
-  if (held) {
-    const e = s.out.find(x => x.cardId === cardId), who = `${held.name} the ${held.species}`;
-    const pop = (type, x, z) => emit(s, type, { cardId, x, z, hue: held.hue });
-    if (s.view === 'pen') {
-      if (e && e.place === 'pen') { pop('cardIn', e.x, e.z); removeOut(s, e, held); say(s, `${held.name} is back on its card.`); return { result: 'in', record: held }; }
-      if (countOut(s, 'pen') >= CFG.pen.max) { say(s, `The pen is full (${CFG.pen.max}). Tap a pen creature's card to call one back.`); emit(s, 'deny'); return { result: 'full', record: held }; }
-      if (e) removeOut(s, e, held);
-      const n = addOut(s, held, 'pen'); pop('cardOut', n.x, n.z); say(s, `${who} hops into the pen.`); return { result: 'pen', record: held };
-    }
-    if (e && e.place === 'follow') { pop('cardIn', e.x, e.z); removeOut(s, e, held); say(s, `${held.name} is back on its card.`); return { result: 'in', record: held }; }
-    if (countOut(s, 'follow') >= CFG.pen.followMax) { say(s, `Only ${CFG.pen.followMax} can follow you at once.`); emit(s, 'deny'); return { result: 'full', record: held }; }
-    const fromPen = e && e.place === 'pen'; if (e) removeOut(s, e, held);
-    const n = addOut(s, held, 'follow'); pop('cardOut', n.x, n.z); say(s, fromPen ? `${held.name} leaves the pen to follow you.` : `${who} comes out to follow you.`);
-    return { result: 'follow', record: held };
+  const rec = onCard(s, cardId), place = s.view === 'pen' ? 'pen' : 'follow';
+  const selRec = s.selected && s.owned[s.selected]?.where === place ? s.owned[s.selected] : null;
+  const pop = (type, e, hue) => emit(s, type, { cardId, x: e.x, z: e.z, hue });
+  const pickUp = r => { const e = s.out.find(x => x.id === r.id); pop('cardIn', e, r.hue); putOnCard(s, r, cardId); };
+  if (s.view === 'pen') {
+    if (rec && selRec) { const e = s.out.find(x => x.id === selRec.id), at = { x: e.x, z: e.z }; pop('cardIn', e, selRec.hue);
+      addOut(s, rec, 'pen', at); putOnCard(s, selRec, cardId); say(s, `Swapped: ${rec.name} is in the pen, ${selRec.name} is on the card.`); return { result: 'swap', record: selRec }; }
+    if (rec) { const n = addOut(s, rec, 'pen'); pop('cardOut', n, rec.hue); say(s, `${rec.name} the ${rec.species} hops into the pen. This card is empty now.`); return { result: 'pen', record: rec }; }
+    if (selRec) { pickUp(selRec); say(s, `${selRec.name} is on this card now.`); return { result: 'in', record: selRec }; }
+    say(s, count(s, 'pen') ? 'Empty card. Touch a creature first, then tap the card to pick it up.' : 'Empty card. Catch a creature out in the wild first.'); emit(s, 'cardBlank', { cardId }); return { result: 'blank' };
   }
-  const c = s.view === 'world' ? nearestReady(s) : null;
-  if (!c) { say(s, s.view === 'pen' ? 'Blank card. Catch a creature out in the wild first.' : 'Blank card. Earn a creature\'s trust first, then tap.'); emit(s, 'cardBlank', { cardId }); return { result: 'blank' }; }
-  const record = { cardId, seed: c.seed, family: c.family, species: c.species, hue: c.hue, size: c.size,
-    personality: c.personality, shiny: c.shiny, name: c.name, level: 1, caughtAt: Date.now(), where: 'card' };
-  s.cards[cardId] = record;
-  s.creatures.splice(s.creatures.indexOf(c), 1);
-  say(s, `Caught ${c.name} the ${c.species}! Tap the card again to bring it out.`);
-  emit(s, 'caught', { cardId, x: c.x, z: c.z, hue: c.hue });
-  return { result: 'caught', record };
+  if (rec) {
+    if (countOut(s, 'follow') >= CFG.pen.followMax) { say(s, `Only ${CFG.pen.followMax} can follow you at once.`); emit(s, 'deny'); return { result: 'full', record: rec }; }
+    const n = addOut(s, rec, 'follow'); pop('cardOut', n, rec.hue); say(s, `${rec.name} the ${rec.species} comes out to follow you. This card is empty now.`); return { result: 'follow', record: rec };
+  }
+  const c = nearestReady(s);
+  if (c) {
+    const id = newId(s), record = { id, cardId, seed: c.seed, family: c.family, species: c.species, hue: c.hue, size: c.size,
+      personality: c.personality, shiny: c.shiny, name: c.name, level: 1, caughtAt: Date.now(), where: 'card', active: false };
+    s.owned[id] = record; s.creatures.splice(s.creatures.indexOf(c), 1);
+    say(s, `Caught ${c.name} the ${c.species}! Tap the card again to bring it out.`); emit(s, 'caught', { cardId, x: c.x, z: c.z, hue: c.hue });
+    return { result: 'caught', record };
+  }
+  const back = selRec || s.owned[s.out.find(e => e.place === 'follow')?.id];
+  if (back) { pickUp(back); say(s, `${back.name} is on this card now.`); return { result: 'in', record: back }; }
+  say(s, 'Empty card. Earn a creature\'s trust first, then tap.'); emit(s, 'cardBlank', { cardId }); return { result: 'blank' };
 }
 
-export function saveData(s) { return { v: 1, berries: s.berries, cards: s.cards }; }
+export function saveData(s) { return { v: 2, berries: s.berries, owned: s.owned }; }
 
 export function toText(s) {
   return JSON.stringify({
-    mode: s.mode, view: s.view, t: +s.t.toFixed(2), berries: s.berries, following: countOut(s, 'follow'), inPen: countOut(s, 'pen'),
+    mode: s.mode, view: s.view, t: +s.t.toFixed(2), berries: s.berries, following: countOut(s, 'follow'), inPen: count(s, 'pen'), penShown: countOut(s, 'pen'), selected: s.selected,
     player: { x: +s.player.x.toFixed(1), z: +s.player.z.toFixed(1) },
     wild: s.creatures.length, ready: s.creatures.filter(c => c.trust >= 1).length,
-    cards: Object.keys(s.cards).length, drops: s.drops.length, toast: s.toast,
+    cards: count(s, 'card'), owned: Object.keys(s.owned).length, drops: s.drops.length, toast: s.toast,
   });
 }

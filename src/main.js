@@ -21,7 +21,8 @@ addEventListener('keydown', e => { if (e.repeat) return; keys.add(e.code);
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 const cv = $('c'), stickEl = $('stick'), knob = stickEl.firstElementChild, SR = 55;
-cv.addEventListener('pointerdown', e => { if (state.mode === 'play' && state.view === 'pen') { const id = R.pick(e.clientX, e.clientY, state); if (id) { unlockAudio(); SIM.pet(state, id); } return; }
+cv.addEventListener('pointerdown', e => { if (state.mode === 'play') { const id = R.pick(e.clientX, e.clientY, state);
+    if (id) { unlockAudio(); if (id === 'hut') SIM.rotatePen(state); else SIM.pet(state, id); return; } if (state.view === 'pen') return; }
   if (stick.on || state.mode !== 'play') return; stick.on = true; stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY;
   stickEl.style.display = 'block'; stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px'; knob.style.transform = ''; try { cv.setPointerCapture(e.pointerId); } catch {} });
 cv.addEventListener('pointermove', e => { if (!stick.on || e.pointerId !== stick.id) return;
@@ -40,7 +41,7 @@ function readInput() {
 
 // ---------- cards: real NFC when the browser allows it, pretend cards otherwise ----------
 const nfc = { supported: 'NDEFReader' in window, scanning: false, blocked: false };
-let pretendN = 0;
+const emptyPretend = () => { let n = 1; while (SIM.onCard(state, 'pretend-' + n)) n++; return 'pretend-' + n; };
 function setNfcBadge(text) { const el = $('nfc'); el.textContent = text; el.style.display = text ? '' : 'none'; }
 async function startNfc() {
   try { const reader = new NDEFReader(); await reader.scan();
@@ -53,9 +54,7 @@ function fallbackId(ev) { try { return 'rec-' + ev.message.records.map(r => new 
 function doCard() {
   if (state.mode !== 'play') return; unlockAudio();
   if (nfc.supported && !nfc.blocked) { if (!nfc.scanning) startNfc(); else toast('Card reader is on. Hold a card to the back of your phone.'); return; }
-  // pretend card: next blank one, so the catch loop can be played without real cards
-  while (state.cards['pretend-' + (pretendN + 1)]) pretendN++;
-  onCard('pretend-' + (pretendN + 1));
+  onCard(emptyPretend()); // pretend card: the lowest-numbered empty one, so everything can be played without real cards
 }
 function onCard(id) { if (state.mode !== 'play') return; const r = SIM.tapCard(state, id); if (r.result !== 'blank' && r.result !== 'bad') save(); return r; }
 // a card can also carry a link that opens the game with its ID
@@ -71,23 +70,23 @@ $('btnPlay').addEventListener('click', () => { unlockAudio(); $('start').style.d
 $('btnCol').addEventListener('click', () => { if (state.mode !== 'play') return; state.mode = 'paused'; renderCollection(); $('col').style.display = 'flex'; });
 $('btnColClose').addEventListener('click', () => { $('col').style.display = 'none'; state.mode = 'play'; });
 function renderCollection() {
-  const list = Object.values(state.cards).sort((a, b) => b.caughtAt - a.caughtAt), el = $('colList');
+  const list = Object.values(state.owned).sort((a, b) => b.caughtAt - a.caughtAt), el = $('colList');
   el.textContent = '';
-  if (!list.length) { const p = document.createElement('p'); p.textContent = 'No creatures yet. Each card you catch with shows up here.'; el.append(p); return; }
+  if (!list.length) { const p = document.createElement('p'); p.textContent = 'No creatures yet. Everything you catch shows up here.'; el.append(p); return; }
   for (const c of list) { const row = document.createElement('div'); row.className = 'row';
     const sw = document.createElement('div'); sw.className = 'swatch'; sw.style.background = `hsl(${Math.round(c.hue * 360)} 68% 56%)`;
-    const t = document.createElement('div'); const b = document.createElement('b'); b.textContent = `${c.name} the ${c.species}${c.shiny ? ' ★' : ''}`;
-    const where = { card: 'on its card', follow: 'following you', pen: 'in the pen' }[c.where || 'card'];
-    const sm = document.createElement('small'); sm.textContent = `${c.family} · ${c.personality} · ${where} · card …${String(c.cardId).slice(-5)}`;
+    const t = document.createElement('div'); const b = document.createElement('b'); b.textContent = `${c.name} the ${c.species}${c.shiny ? ' \u2605' : ''}`;
+    const where = c.where === 'card' ? `on card \u2026${String(c.cardId).slice(-5)}` : c.where === 'follow' ? 'following you' : c.active ? 'in the pen' : 'in the pen (resting in the hut)';
+    const sm = document.createElement('small'); sm.textContent = `${c.family} \u00b7 ${c.personality} \u00b7 ${where}`;
     t.append(b, sm); row.append(sw, t);
-    if (!nfc.scanning) { const tb = document.createElement('button'); tb.className = 'tapbtn'; tb.textContent = 'Pretend tap'; tb.dataset.card = c.cardId;
+    if (!nfc.scanning && c.where === 'card') { const tb = document.createElement('button'); tb.className = 'tapbtn'; tb.textContent = 'Pretend tap';
       tb.onclick = () => { $('col').style.display = 'none'; state.mode = 'play'; onCard(c.cardId); }; row.append(tb); }
     el.append(row); }
 }
 let toastTimer = 0, uiToast = null;
 function toast(text) { uiToast = text; toastTimer = CFG.toastTime; }
 function syncHud(dt) {
-  $('berries').textContent = state.berries; $('cards').textContent = Object.keys(state.cards).length;
+  $('berries').textContent = state.berries; $('cards').textContent = Object.keys(state.owned).length;
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) uiToast = null; }
   const text = state.toast || uiToast, el = $('toast');
   if (text) { el.textContent = text; el.classList.add('on'); } else el.classList.remove('on');
@@ -110,7 +109,7 @@ $('berryPill').addEventListener('click', () => { if (++dbgTaps === 5) { const d 
   const add = (label, fn) => { const b = document.createElement('button'); b.textContent = label; b.onclick = fn; d.append(b); };
   add('+5 berries', () => { state.berries = Math.min(CFG.berry.max, state.berries + 5); });
   add('Nearest trusts me', () => { const c = nearest(); if (c) c.trust = 1; });
-  add('Pretend card tap', () => { while (state.cards['pretend-' + (pretendN + 1)]) pretendN++; onCard('pretend-' + (pretendN + 1)); });
+  add('Pretend empty card', () => onCard(emptyPretend()));
   add('Wipe save', () => { try { localStorage.removeItem(SAVE_KEY); } catch {} location.reload(); }); } });
 function nearest() { let b = null, bd = 1e9; for (const c of state.creatures) { const d = Math.hypot(c.x - state.player.x, c.z - state.player.z); if (d < bd) { bd = d; b = c; } } return b; }
 
@@ -128,4 +127,4 @@ window.advanceTime = ms => { manual = true; for (let i = 0, n = Math.max(1, Math
 window.render_game_to_text = () => SIM.toText(state);
 window.__test = { newGame(seed) { state = SIM.newGame(seed); $('start').style.display = 'none'; return state; },
   get state() { return state; }, tapCard: onCard, setView: v => SIM.setView(state, v), pet: id => SIM.pet(state, id), pick: (x, y) => R.pick(x, y, state),
-  grant(n) { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(1000 + i * 37), id = 'grant-' + i; state.cards[id] = { ...t, cardId: id, level: 1, caughtAt: i, where: 'card' }; } }, throwBerry: doBerry, nearest, CFG };
+  grant(n) { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(1000 + i * 37), id = 'g' + i; state.owned[id] = { ...t, id, cardId: 'grant-' + i, level: 1, caughtAt: i, where: 'card', active: false }; } }, throwBerry: doBerry, nearest, CFG };
