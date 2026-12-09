@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Cardlings</title>
+<meta name="claude:search" content="Cardlings is a top-down 3D creature-catching game played in the browser. You walk a bright low-poly meadow, pick berries, toss them to wild creatures to earn their trust, then tap a card to catch each one into a collection. A first playable draft of a monster-collecting pet game that works with NFC cards.">
+<style>
+  :root { --ink:#1d2433; --card:#fffdf6; --gold:#ffc93c; --berry:#e0324f; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; height:100%; overflow:hidden; background:#9fd8e8; font-family: ui-rounded, "Trebuchet MS", system-ui, sans-serif; color:var(--ink); user-select:none; -webkit-user-select:none; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; display:block; touch-action:none; }
+  .hud { position:fixed; pointer-events:none; inset:0; padding: max(8px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); }
+  .pill { pointer-events:auto; display:inline-flex; align-items:center; gap:6px; background:var(--card); border:3px solid var(--ink); border-radius:999px; padding:6px 12px; font-weight:800; font-size:16px; min-height:44px; box-shadow:0 3px 0 var(--ink); }
+  .top { display:flex; gap:8px; align-items:flex-start; }
+  button { font:inherit; color:inherit; cursor:pointer; }
+  .dot { width:16px; height:16px; border-radius:50%; background:var(--berry); border:2px solid var(--ink); }
+  .cardico { width:14px; height:19px; border-radius:3px; background:var(--gold); border:2px solid var(--ink); }
+  .actions { position:absolute; right:max(12px, env(safe-area-inset-right)); bottom:max(12px, env(safe-area-inset-bottom)); display:flex; gap:10px; align-items:flex-end; }
+  .act { pointer-events:auto; width:74px; height:74px; border-radius:50%; border:3px solid var(--ink); box-shadow:0 4px 0 var(--ink); font-weight:900; font-size:13px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; }
+  .act:active { transform:translateY(3px); box-shadow:0 1px 0 var(--ink); }
+  #btnBerry { background:#ff8fa3; } #btnCard { background:var(--gold); width:84px; height:84px; }
+  #btnCard.pulse { animation:pulse .7s infinite alternate; } @keyframes pulse { to { transform:scale(1.1); background:#fff27a; } }
+  #toast { position:absolute; left:50%; top:max(62px, 14%); transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 14px; border-radius:12px; font-weight:700; font-size:15px; max-width:88%; text-align:center; opacity:0; transition:opacity .2s; }
+  #toast.on { opacity:1; }
+  #nfc { font-size:12px; font-weight:700; opacity:.85; }
+  #stick { position:fixed; width:110px; height:110px; margin:-55px 0 0 -55px; border-radius:50%; border:3px solid rgba(29,36,51,.55); background:rgba(255,255,255,.25); display:none; pointer-events:none; }
+  #stick i { position:absolute; left:50%; top:50%; width:46px; height:46px; margin:-23px; border-radius:50%; background:rgba(29,36,51,.6); }
+  .screen { position:fixed; inset:0; background:rgba(29,36,51,.55); display:flex; align-items:center; justify-content:center; padding:12px; }
+  .panel { background:var(--card); border:4px solid var(--ink); border-radius:18px; box-shadow:0 6px 0 var(--ink); padding:16px 18px; max-width:520px; width:100%; max-height:100%; overflow:auto; }
+  .panel h1 { margin:0 0 4px; font-size:30px; letter-spacing:.5px; } .panel h2 { margin:0 0 8px; font-size:20px; }
+  .panel p, .panel li { font-size:15px; line-height:1.35; margin:4px 0; } .panel ul { padding-left:18px; margin:6px 0 10px; }
+  .big { pointer-events:auto; background:var(--gold); border:3px solid var(--ink); border-radius:14px; box-shadow:0 4px 0 var(--ink); font-weight:900; font-size:18px; padding:10px 22px; min-height:48px; }
+  .row { display:flex; align-items:center; gap:10px; padding:8px 0; border-top:2px dashed #d8d2c0; }
+  .swatch { width:34px; height:34px; border-radius:50%; border:3px solid var(--ink); flex:none; }
+  .row b { font-size:16px; } .row small { display:block; opacity:.7; font-size:12px; }
+  #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .5s; }
+  #dbg { position:fixed; left:8px; bottom:8px; display:none; gap:6px; flex-wrap:wrap; pointer-events:auto; max-width:60%; }
+  #dbg button { font-size:12px; padding:6px 8px; border-radius:8px; border:2px solid var(--ink); background:#fff; min-height:36px; }
+  @media (max-height: 340px) { .act { width:60px; height:60px; font-size:11px; } #btnCard { width:66px; height:66px; } .pill { min-height:40px; padding:4px 10px; font-size:14px; } #toast { top:52px; font-size:13px; }
+    .panel { padding:10px 14px; } .panel h1 { font-size:22px; } .panel p, .panel li { font-size:13px; margin:2px 0; } .big { font-size:15px; padding:6px 18px; min-height:44px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="stick"><i></i></div>
+<div class="hud">
+  <div class="top">
+    <div class="pill" id="berryPill"><span class="dot"></span><span id="berries">0</span></div>
+    <button class="pill" id="btnCol"><span class="cardico"></span><span id="cards">0</span></button>
+    <span class="pill" id="nfc" style="display:none"></span>
+  </div>
+  <div id="toast"></div>
+  <div class="actions">
+    <button class="act" id="btnBerry">BERRY</button>
+    <button class="act" id="btnCard">CARD</button>
+  </div>
+</div>
+<div id="dbg"></div>
+<div id="flash"></div>
+<div class="screen" id="start">
+  <div class="panel">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px"><h1>Cardlings</h1><button class="big" id="btnPlay">Play</button></div>
+    <p><b>Find wild creatures, earn their trust, then tap a real card to catch them.</b></p>
+    <ul>
+      <li><b>Move:</b> drag anywhere (or WASD / arrow keys). A small drag creeps, a big drag runs. Hold Shift to creep on keys.</li>
+      <li><b>Berries:</b> walk into a berry bush to pick. Press BERRY (or Space) to toss one to a creature.</li>
+      <li><b>Careful:</b> running near shy creatures scares them off.</li>
+      <li><b>Catch:</b> when the gold ring is full and a heart shows, press CARD once to switch on the card reader, then hold a blank card to the back of your phone.</li>
+    </ul>
+  </div>
+</div>
+<div class="screen" id="col" style="display:none">
+  <div class="panel">
+    <h2>Your cards</h2>
+    <div id="colList"></div>
+    <p style="margin-top:12px"><button class="big" id="btnColClose">Back</button></p>
+  </div>
+</div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,127 @@
+import * as THREE from 'three';
+import { CFG } from '../config.js';
+
+export function createRenderer(canvas) {
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x9fd8e8);
+  scene.fog = new THREE.Fog(0x9fd8e8, 30, 60);
+  const camera = new THREE.PerspectiveCamera(CFG.camera.fov, 1, 0.1, 120);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x6a8f4e, 1.15));
+  const sun = new THREE.DirectionalLight(0xfff2d0, 1.5); sun.position.set(-8, 14, 6); scene.add(sun);
+
+  const mat = (c, o = {}) => new THREE.MeshLambertMaterial({ color: c, flatShading: true, ...o });
+  const G = {
+    sphere: new THREE.IcosahedronGeometry(1, 1), cone: new THREE.ConeGeometry(1, 1, 6),
+    cyl: new THREE.CylinderGeometry(1, 1, 1, 6), small: new THREE.IcosahedronGeometry(1, 0),
+    cap: new THREE.SphereGeometry(1, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2),
+  };
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(CFG.world.size, CFG.world.size), mat(0x7cc46a));
+  ground.rotation.x = -Math.PI / 2; scene.add(ground);
+  const rim = new THREE.Mesh(new THREE.PlaneGeometry(300, 300), mat(0x5aa7c4)); rim.rotation.x = -Math.PI / 2; rim.position.y = -0.05; scene.add(rim);
+
+  let built = null;
+  const world = new THREE.Group(); scene.add(world);
+  const player = new THREE.Group();
+  { const body = new THREE.Mesh(G.cyl, mat(0x2f5fd0)); body.scale.set(0.42, 0.9, 0.42); body.position.y = 0.55;
+    const head = new THREE.Mesh(G.sphere, mat(0xf2c9a0)); head.scale.setScalar(0.36); head.position.y = 1.3;
+    const hat = new THREE.Mesh(G.cone, mat(0xd94848)); hat.scale.set(0.42, 0.35, 0.42); hat.position.y = 1.7;
+    const nose = new THREE.Mesh(G.small, mat(0xd94848)); nose.scale.setScalar(0.12); nose.position.set(0, 1.3, 0.36);
+    player.add(body, head, hat, nose); scene.add(player); }
+
+  const cMeshes = new Map(), dMeshes = new Map(), bushMeshes = [];
+  const black = mat(0x15151a), white = mat(0xffffff), heartMat = new THREE.MeshBasicMaterial({ color: 0xff5c8a });
+  const ringBg = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, side: THREE.DoubleSide });
+  const ringFg = new THREE.MeshBasicMaterial({ color: 0xffd447, side: THREE.DoubleSide });
+  const berryMat = mat(0xe0324f);
+
+  function buildCreature(c) {
+    const g = new THREE.Group(), col = new THREE.Color().setHSL(c.hue, 0.68, 0.56);
+    const dark = new THREE.Color().setHSL(c.hue, 0.6, 0.36);
+    const m = mat(col, c.shiny ? { emissive: col, emissiveIntensity: 0.45 } : {}), m2 = mat(dark);
+    const inner = new THREE.Group(); g.add(inner);
+    const body = new THREE.Mesh(G.sphere, m); body.scale.set(0.55, 0.5, 0.62); body.position.y = 0.52; inner.add(body);
+    const eye = (x, s = 0.1) => { const e = new THREE.Mesh(G.small, white); e.scale.setScalar(s); e.position.set(x, 0.68, 0.5);
+      const p = new THREE.Mesh(G.small, black); p.scale.setScalar(s * 0.55); p.position.set(x, 0.68, 0.5 + s * 0.7); inner.add(e, p); };
+    if (c.family === 'alien') { eye(0, 0.2);
+      const a = new THREE.Mesh(G.cyl, m2); a.scale.set(0.03, 0.5, 0.03); a.position.y = 1.2;
+      const b = new THREE.Mesh(G.small, mat(0x7dffb0, { emissive: 0x7dffb0, emissiveIntensity: 0.8 })); b.scale.setScalar(0.11); b.position.y = 1.48; inner.add(a, b);
+    } else { eye(-0.2); eye(0.2); }
+    if (c.family === 'elemental') { for (const [x, s] of [[0, 0.5], [-0.22, 0.3], [0.22, 0.3]]) {
+      const f = new THREE.Mesh(G.cone, m2); f.scale.set(0.16, s, 0.16); f.position.set(x, 1.0 + s / 2, -0.05); inner.add(f); } }
+    if (c.family === 'critter') { for (const x of [-0.25, 0.25]) { const e = new THREE.Mesh(G.cone, m2); e.scale.set(0.14, 0.5, 0.08); e.position.set(x, 1.18, 0); e.rotation.z = -x * 1.2; inner.add(e); }
+      const t = new THREE.Mesh(G.sphere, white); t.scale.setScalar(0.18); t.position.set(0, 0.5, -0.62); inner.add(t); }
+    if (c.family === 'fungus') { const cap = new THREE.Mesh(G.cap, m2); cap.scale.set(0.8, 0.55, 0.8); cap.position.y = 0.85; inner.add(cap);
+      for (let i = 0; i < 5; i++) { const d = new THREE.Mesh(G.small, white); d.scale.setScalar(0.08); const a = i * 1.26;
+        d.position.set(Math.cos(a) * 0.5, 1.12, Math.sin(a) * 0.5); inner.add(d); } }
+    inner.scale.setScalar(c.size);
+    const bg = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.05, 28), ringBg); bg.rotation.x = -Math.PI / 2; bg.position.y = 0.04; g.add(bg);
+    const fg = new THREE.Mesh(new THREE.BufferGeometry(), ringFg); fg.rotation.x = -Math.PI / 2; fg.position.y = 0.06; g.add(fg);
+    const heart = new THREE.Mesh(G.small, heartMat); heart.scale.setScalar(0.22); heart.visible = false; g.add(heart);
+    world.add(g);
+    return { g, inner, fg, heart, trustShown: -1 };
+  }
+
+  function build(s) {
+    world.clear(); cMeshes.clear(); dMeshes.clear(); bushMeshes.length = 0;
+    const trunk = mat(0x7a5233), leaf = [mat(0x2f8f4e), mat(0x3aa05a), mat(0x257a45)];
+    s.trees.forEach((t, i) => { const a = new THREE.Mesh(G.cyl, trunk); a.scale.set(t.r * 0.28, 1.2, t.r * 0.28); a.position.set(t.x, 0.6, t.z);
+      const b = new THREE.Mesh(G.cone, leaf[i % 3]); b.scale.set(t.r * 1.25, 2.1 * t.h, t.r * 1.25); b.position.set(t.x, 1.0 + 1.05 * t.h, t.z); world.add(a, b); });
+    s.bushes.forEach(b => { const g = new THREE.Group(); g.position.set(b.x, 0, b.z);
+      const m = new THREE.Mesh(G.sphere, mat(0x4f9a3c)); m.scale.set(0.9, 0.6, 0.9); m.position.y = 0.45; g.add(m);
+      const bs = []; for (let i = 0; i < 4; i++) { const k = new THREE.Mesh(G.small, berryMat); k.scale.setScalar(0.16); const a = i * 1.57 + 0.5;
+        k.position.set(Math.cos(a) * 0.6, 0.75, Math.sin(a) * 0.6); g.add(k); bs.push(k); }
+      world.add(g); bushMeshes.push(bs); });
+    built = s;
+  }
+
+  // catch burst
+  const parts = [];
+  for (let i = 0; i < 28; i++) { const m = new THREE.Mesh(G.small, new THREE.MeshBasicMaterial({ color: 0xffffff })); m.visible = false; m.scale.setScalar(0.14); scene.add(m); parts.push({ m, life: 0 }); }
+  function burst(x, z, hue) { parts.forEach((p, i) => { const a = i / parts.length * 6.283, sp = 3 + (i % 5);
+    p.m.position.set(x, 0.7, z); p.vx = Math.cos(a) * sp; p.vz = Math.sin(a) * sp; p.vy = 4 + (i % 4) * 1.5; p.life = 0.9;
+    p.m.material.color.setHSL((hue + (i % 3) * 0.05) % 1, 0.9, 0.65); p.m.visible = true; }); }
+
+  function resize() { const w = window.innerWidth, h = window.innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
+  window.addEventListener('resize', resize); resize();
+
+  let lastT = 0;
+  function draw(s) {
+    if (built !== s) build(s);
+    const dt = Math.max(0, Math.min(0.1, s.t - lastT)); lastT = s.t;
+    const p = s.player;
+    player.position.set(p.x, Math.abs(Math.sin(s.t * 9)) * (p.speed > 0.3 ? 0.08 : 0), p.z); player.rotation.y = p.dir;
+    // pull the camera back on tall (portrait) screens so you can see to the sides
+    const k = camera.aspect < 1 ? 1.55 : (camera.aspect > 2 ? 0.8 : 1);
+    camera.position.set(p.x, CFG.camera.height * k, p.z + CFG.camera.back * k); camera.lookAt(p.x, 0.5, p.z - 1);
+
+    s.bushes.forEach((b, i) => bushMeshes[i].forEach((k2, j) => { k2.visible = j < b.berries * 2; }));
+
+    const alive = new Set();
+    for (const c of s.creatures) {
+      alive.add(c.id);
+      let v = cMeshes.get(c.id); if (!v) { v = buildCreature(c); cMeshes.set(c.id, v); }
+      v.g.position.set(c.x, 0, c.z); v.inner.rotation.y = c.dir;
+      const hop = c.state === 'flee' ? 14 : c.state === 'eat' ? 0 : 6;
+      v.inner.position.y = Math.abs(Math.sin(s.t * hop + c.id)) * (c.state === 'eat' ? 0 : 0.12);
+      v.inner.rotation.x = c.state === 'eat' ? 0.35 + Math.sin(s.t * 16) * 0.12 : 0;
+      const tr = +c.trust.toFixed(2);
+      if (tr !== v.trustShown) { v.trustShown = tr; v.fg.geometry.dispose();
+        v.fg.geometry = new THREE.RingGeometry(0.85, 1.05, 28, 1, Math.PI / 2, -Math.max(0.0001, tr) * Math.PI * 2); v.fg.visible = tr > 0; }
+      ringFg.color.setHex(0xffd447);
+      v.heart.visible = c.trust >= 1; v.heart.position.y = 1.7 * c.size + Math.sin(s.t * 4) * 0.12; v.heart.rotation.y = s.t * 3;
+    }
+    for (const [id, v] of cMeshes) if (!alive.has(id)) { world.remove(v.g); cMeshes.delete(id); }
+
+    const live = new Set(s.drops);
+    for (const d of s.drops) { let m = dMeshes.get(d); if (!m) { m = new THREE.Mesh(G.small, berryMat); m.scale.setScalar(0.2); world.add(m); dMeshes.set(d, m); }
+      const u = Math.min(1, (s.t - d.t0) / 0.35); m.position.set(d.from.x + (d.x - d.from.x) * u, 0.2 + Math.sin(u * Math.PI) * 1.6 + (1 - u) * 0.9, d.from.z + (d.z - d.from.z) * u); }
+    for (const [d, m] of dMeshes) if (!live.has(d)) { world.remove(m); dMeshes.delete(d); }
+
+    for (const q of parts) { if (q.life <= 0) continue; q.life -= dt; q.vy -= 14 * dt;
+      q.m.position.x += q.vx * dt; q.m.position.y = Math.max(0.1, q.m.position.y + q.vy * dt); q.m.position.z += q.vz * dt; if (q.life <= 0) q.m.visible = false; }
+    renderer.render(scene, camera);
+  }
+  return { draw, burst };
+}
