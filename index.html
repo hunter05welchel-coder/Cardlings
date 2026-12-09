@@ -23,7 +23,8 @@
   .actions { position:absolute; right:max(12px, env(safe-area-inset-right)); bottom:max(12px, env(safe-area-inset-bottom)); display:flex; gap:10px; align-items:flex-end; }
   .act { pointer-events:auto; width:74px; height:74px; border-radius:50%; border:3px solid var(--ink); box-shadow:0 4px 0 var(--ink); font-weight:900; font-size:13px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; }
   .act:active { transform:translateY(3px); box-shadow:0 1px 0 var(--ink); }
-  #btnBerry { background:#ff8fa3; } #btnCard { background:var(--gold); width:84px; height:84px; }
+  #btnBerry { background:#ff8fa3; } #btnPen { background:#a9e08a; }
+  .tapbtn { margin-left:auto; background:var(--gold); border:3px solid var(--ink); border-radius:10px; font-weight:800; font-size:13px; padding:6px 10px; min-height:44px; flex:none; } #btnCard { background:var(--gold); width:84px; height:84px; }
   #btnCard.pulse { animation:pulse .7s infinite alternate; } @keyframes pulse { to { transform:scale(1.1); background:#fff27a; } }
   #toast { position:absolute; left:50%; top:max(62px, 14%); transform:translateX(-50%); background:var(--ink); color:#fff; padding:8px 14px; border-radius:12px; font-weight:700; font-size:15px; max-width:88%; text-align:center; opacity:0; transition:opacity .2s; }
   #toast.on { opacity:1; }
@@ -56,6 +57,7 @@
   </div>
   <div id="toast"></div>
   <div class="actions">
+    <button class="act" id="btnPen">PEN</button>
     <button class="act" id="btnBerry">BERRY</button>
     <button class="act" id="btnCard">CARD</button>
   </div>
@@ -71,6 +73,7 @@
       <li><b>Berries:</b> walk into a berry bush to pick. Press BERRY (or Space) to toss one to a creature.</li>
       <li><b>Careful:</b> running near shy creatures scares them off.</li>
       <li><b>Catch:</b> when the gold ring is full and a heart shows, press CARD once to switch on the card reader, then hold a blank card to the back of your phone.</li>
+      <li><b>Your creatures:</b> tap a card that holds a creature and it comes out to follow you. Tap it again to call it back. Press PEN and tap cards there to let them live in the pen. Tap a pen creature to pet it.</li>
     </ul>
   </div>
 </div>

@@ -21,7 +21,8 @@ addEventListener('keydown', e => { if (e.repeat) return; keys.add(e.code);
 addEventListener('keyup', e => keys.delete(e.code));
 addEventListener('blur', () => keys.clear());
 const cv = $('c'), stickEl = $('stick'), knob = stickEl.firstElementChild, SR = 55;
-cv.addEventListener('pointerdown', e => { if (stick.on || state.mode !== 'play') return; stick.on = true; stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY;
+cv.addEventListener('pointerdown', e => { if (state.mode === 'play' && state.view === 'pen') { const id = R.pick(e.clientX, e.clientY, state); if (id) { unlockAudio(); SIM.pet(state, id); } return; }
+  if (stick.on || state.mode !== 'play') return; stick.on = true; stick.id = e.pointerId; stick.ox = e.clientX; stick.oy = e.clientY;
   stickEl.style.display = 'block'; stickEl.style.left = e.clientX + 'px'; stickEl.style.top = e.clientY + 'px'; knob.style.transform = ''; try { cv.setPointerCapture(e.pointerId); } catch {} });
 cv.addEventListener('pointermove', e => { if (!stick.on || e.pointerId !== stick.id) return;
   let dx = (e.clientX - stick.ox) / SR, dy = (e.clientY - stick.oy) / SR; const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
@@ -56,7 +57,7 @@ function doCard() {
   while (state.cards['pretend-' + (pretendN + 1)]) pretendN++;
   onCard('pretend-' + (pretendN + 1));
 }
-function onCard(id) { if (state.mode !== 'play') return; const r = SIM.tapCard(state, id); if (r.result === 'caught') save(); return r; }
+function onCard(id) { if (state.mode !== 'play') return; const r = SIM.tapCard(state, id); if (r.result !== 'blank' && r.result !== 'bad') save(); return r; }
 // a card can also carry a link that opens the game with its ID
 const urlCard = new URLSearchParams(location.search).get('card');
 
@@ -64,6 +65,7 @@ const urlCard = new URLSearchParams(location.search).get('card');
 function doBerry() { if (state.mode !== 'play') return; unlockAudio(); SIM.throwBerry(state); }
 $('btnBerry').addEventListener('click', doBerry);
 $('btnCard').addEventListener('click', doCard);
+$('btnPen').addEventListener('click', () => { if (state.mode !== 'play') return; unlockAudio(); stick.on = false; stick.mx = stick.mz = 0; stickEl.style.display = 'none'; SIM.setView(state, state.view === 'pen' ? 'world' : 'pen'); });
 $('btnPlay').addEventListener('click', () => { unlockAudio(); $('start').style.display = 'none'; state.mode = 'play';
   if (!nfc.supported) setNfcBadge('Pretend cards'); if (urlCard) onCard(urlCard); });
 $('btnCol').addEventListener('click', () => { if (state.mode !== 'play') return; state.mode = 'paused'; renderCollection(); $('col').style.display = 'flex'; });
@@ -75,8 +77,12 @@ function renderCollection() {
   for (const c of list) { const row = document.createElement('div'); row.className = 'row';
     const sw = document.createElement('div'); sw.className = 'swatch'; sw.style.background = `hsl(${Math.round(c.hue * 360)} 68% 56%)`;
     const t = document.createElement('div'); const b = document.createElement('b'); b.textContent = `${c.name} the ${c.species}${c.shiny ? ' ★' : ''}`;
-    const sm = document.createElement('small'); sm.textContent = `${c.family} · ${c.personality} · level ${c.level} · card …${String(c.cardId).slice(-5)}`;
-    t.append(b, sm); row.append(sw, t); el.append(row); }
+    const where = { card: 'on its card', follow: 'following you', pen: 'in the pen' }[c.where || 'card'];
+    const sm = document.createElement('small'); sm.textContent = `${c.family} · ${c.personality} · ${where} · card …${String(c.cardId).slice(-5)}`;
+    t.append(b, sm); row.append(sw, t);
+    if (!nfc.scanning) { const tb = document.createElement('button'); tb.className = 'tapbtn'; tb.textContent = 'Pretend tap'; tb.dataset.card = c.cardId;
+      tb.onclick = () => { $('col').style.display = 'none'; state.mode = 'play'; onCard(c.cardId); }; row.append(tb); }
+    el.append(row); }
 }
 let toastTimer = 0, uiToast = null;
 function toast(text) { uiToast = text; toastTimer = CFG.toastTime; }
@@ -85,12 +91,14 @@ function syncHud(dt) {
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) uiToast = null; }
   const text = state.toast || uiToast, el = $('toast');
   if (text) { el.textContent = text; el.classList.add('on'); } else el.classList.remove('on');
-  $('btnCard').classList.toggle('pulse', !!SIM.nearestReady(state));
+  $('btnCard').classList.toggle('pulse', state.view === 'world' && !!SIM.nearestReady(state));
+  const pen = state.view === 'pen'; $('btnBerry').style.display = pen ? 'none' : ''; $('btnPen').textContent = pen ? 'WILD' : 'PEN';
 }
 function handleEvents() {
   for (const e of state.events) { sfx[e.type]?.();
     if (e.type === 'caught') { R.burst(e.x, e.z, e.hue); const f = $('flash'); f.style.transition = 'none'; f.style.opacity = 0.8; requestAnimationFrame(() => { f.style.transition = 'opacity .5s'; f.style.opacity = 0; });
       try { navigator.vibrate?.([40, 40, 120]); } catch {} }
+    if (e.type === 'cardOut' || e.type === 'cardIn') { R.burst(e.x, e.z, e.hue); try { navigator.vibrate?.(25); } catch {} }
     if (e.type === 'ready') { try { navigator.vibrate?.(30); } catch {} }
     if (e.type === 'cardHeld' || e.type === 'cardBlank') uiToast = null; }
   state.events.length = 0;
@@ -119,4 +127,5 @@ requestAnimationFrame(frame);
 window.advanceTime = ms => { manual = true; for (let i = 0, n = Math.max(1, Math.round(ms / STEP)); i < n; i++) step(STEP / 1000); R.draw(state); };
 window.render_game_to_text = () => SIM.toText(state);
 window.__test = { newGame(seed) { state = SIM.newGame(seed); $('start').style.display = 'none'; return state; },
-  get state() { return state; }, tapCard: onCard, throwBerry: doBerry, nearest, CFG };
+  get state() { return state; }, tapCard: onCard, setView: v => SIM.setView(state, v), pet: id => SIM.pet(state, id), pick: (x, y) => R.pick(x, y, state),
+  grant(n) { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(1000 + i * 37), id = 'grant-' + i; state.cards[id] = { ...t, cardId: id, level: 1, caughtAt: i, where: 'card' }; } }, throwBerry: doBerry, nearest, CFG };

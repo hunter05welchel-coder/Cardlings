@@ -36,7 +36,7 @@ export function createRenderer(canvas) {
   const ringFg = new THREE.MeshBasicMaterial({ color: 0xffd447, side: THREE.DoubleSide });
   const berryMat = mat(0xe0324f);
 
-  function buildCreature(c) {
+  function buildCreature(c, petMode = false) {
     const g = new THREE.Group(), col = new THREE.Color().setHSL(c.hue, 0.68, 0.56);
     const dark = new THREE.Color().setHSL(c.hue, 0.6, 0.36);
     const m = mat(col, c.shiny ? { emissive: col, emissiveIntensity: 0.45 } : {}), m2 = mat(dark);
@@ -56,6 +56,9 @@ export function createRenderer(canvas) {
       for (let i = 0; i < 5; i++) { const d = new THREE.Mesh(G.small, white); d.scale.setScalar(0.08); const a = i * 1.26;
         d.position.set(Math.cos(a) * 0.5, 1.12, Math.sin(a) * 0.5); inner.add(d); } }
     inner.scale.setScalar(c.size);
+    if (petMode) { const label = textSprite(c.name, '#1d2433', '#fffdf6'); label.scale.set(1.9, 0.6, 1); g.add(label);
+      const emote = new THREE.Sprite(new THREE.SpriteMaterial({ map: emoteTex.heart, depthTest: false })); emote.scale.setScalar(0.9); emote.visible = false; g.add(emote);
+      outGroup.add(g); return { g, inner, label, emote }; }
     const bg = new THREE.Mesh(new THREE.RingGeometry(0.85, 1.05, 28), ringBg); bg.rotation.x = -Math.PI / 2; bg.position.y = 0.04; g.add(bg);
     const fg = new THREE.Mesh(new THREE.BufferGeometry(), ringFg); fg.rotation.x = -Math.PI / 2; fg.position.y = 0.06; g.add(fg);
     const heart = new THREE.Mesh(G.small, heartMat); heart.scale.setScalar(0.22); heart.visible = false; g.add(heart);
@@ -63,8 +66,38 @@ export function createRenderer(canvas) {
     return { g, inner, fg, heart, trustShown: -1 };
   }
 
+  // text + emote sprites
+  function canvasTex(w, h, paint) { const c = document.createElement('canvas'); c.width = w; c.height = h; paint(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; }
+  function textSprite(text, ink, bgc) { const tex = canvasTex(256, 80, (x, w, h) => { x.font = '800 40px ui-rounded, Trebuchet MS, sans-serif'; const tw = Math.min(w - 16, x.measureText(text).width + 36);
+      x.fillStyle = ink; x.beginPath(); x.roundRect((w - tw) / 2 - 4, 10, tw + 8, 60, 30); x.fill(); x.fillStyle = bgc; x.beginPath(); x.roundRect((w - tw) / 2, 14, tw, 52, 26); x.fill();
+      x.fillStyle = ink; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, w / 2, 42, w - 40); });
+    return new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false })); }
+  const glyph = (ch, col) => canvasTex(96, 96, (x) => { x.fillStyle = '#fffdf6'; x.strokeStyle = '#1d2433'; x.lineWidth = 6; x.beginPath(); x.arc(48, 48, 40, 0, 7); x.fill(); x.stroke();
+    x.fillStyle = col; x.font = '900 52px ui-rounded, Trebuchet MS, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(ch, 48, 52); });
+  const emoteTex = { heart: glyph('\u2665', '#ff4d7d'), z: glyph('z', '#4a6fd8'), bang: glyph('!', '#e0324f'), note: glyph('\u266a', '#2f9a5a') };
+
+  // the pen: a fenced clearing shown on its own screen
+  const outGroup = new THREE.Group(); scene.add(outGroup);
+  const penGroup = new THREE.Group(); penGroup.visible = false; scene.add(penGroup);
+  { const R0 = CFG.pen.radius + 0.4;
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(R0, 40), mat(0xa9e08a)); floor.rotation.x = -Math.PI / 2; floor.position.y = 0.02; penGroup.add(floor);
+    const wood = mat(0xb98a55), woodD = mat(0x8f6539);
+    for (let i = 0; i < 26; i++) { const a = i / 26 * 6.283, post = new THREE.Mesh(G.cyl, i % 2 ? wood : woodD); post.scale.set(0.12, 0.9, 0.12); post.position.set(Math.cos(a) * R0, 0.45, Math.sin(a) * R0); penGroup.add(post); }
+    for (const y of [0.35, 0.7]) { const rail = new THREE.Mesh(new THREE.TorusGeometry(R0, 0.05, 5, 52), wood); rail.rotation.x = Math.PI / 2; rail.position.y = y; penGroup.add(rail); }
+    const pond = new THREE.Mesh(new THREE.CircleGeometry(1.5, 20), mat(0x5cb8e6)); pond.rotation.x = -Math.PI / 2; pond.scale.set(1.2, 0.8, 1); pond.position.set(-3.2, 0.04, -2.6); penGroup.add(pond);
+    const ball = new THREE.Mesh(G.sphere, mat(0xff8a3c)); ball.scale.setScalar(0.32); ball.position.set(2.6, 0.32, 2.2); penGroup.add(ball);
+    [[3.6, -3.2, 0xf2f2f2], [-1.2, 4.3, 0xffd447], [4.6, 0.6, 0xff8fa3], [-4.6, 1.8, 0xc79bff], [0.8, -4.8, 0xf2f2f2]].forEach(([x, z, col]) => {
+      const st = new THREE.Mesh(G.cyl, mat(0x3f9a4a)); st.scale.set(0.03, 0.3, 0.03); st.position.set(x, 0.15, z); const f = new THREE.Mesh(G.small, mat(col)); f.scale.setScalar(0.13); f.position.set(x, 0.34, z); penGroup.add(st, f); });
+    const rock = new THREE.Mesh(G.small, mat(0x9aa3ad)); rock.scale.set(0.7, 0.45, 0.6); rock.position.set(-4.2, 0.2, -4.3); penGroup.add(rock); }
+  const oMeshes = new Map();
+  const v3 = new THREE.Vector3();
+  function pick(cx, cy, s) { let best = null, bd = 60;
+    for (const e of s.out) { if ((e.place === 'pen') !== (s.view === 'pen')) continue; v3.set(e.x, 0.6 * e.size, e.z).project(camera);
+      const d = Math.hypot((v3.x + 1) / 2 * window.innerWidth - cx, (1 - v3.y) / 2 * window.innerHeight - cy); if (d < bd) { bd = d; best = e.cardId; } }
+    return best; }
+
   function build(s) {
-    world.clear(); cMeshes.clear(); dMeshes.clear(); bushMeshes.length = 0;
+    world.clear(); cMeshes.clear(); dMeshes.clear(); bushMeshes.length = 0; outGroup.clear(); oMeshes.clear();
     const trunk = mat(0x7a5233), leaf = [mat(0x2f8f4e), mat(0x3aa05a), mat(0x257a45)];
     s.trees.forEach((t, i) => { const a = new THREE.Mesh(G.cyl, trunk); a.scale.set(t.r * 0.28, 1.2, t.r * 0.28); a.position.set(t.x, 0.6, t.z);
       const b = new THREE.Mesh(G.cone, leaf[i % 3]); b.scale.set(t.r * 1.25, 2.1 * t.h, t.r * 1.25); b.position.set(t.x, 1.0 + 1.05 * t.h, t.z); world.add(a, b); });
@@ -86,15 +119,30 @@ export function createRenderer(canvas) {
   function resize() { const w = window.innerWidth, h = window.innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); }
   window.addEventListener('resize', resize); resize();
 
-  let lastT = 0;
+  let lastT = 0, labelK = 1;
   function draw(s) {
     if (built !== s) build(s);
     const dt = Math.max(0, Math.min(0.1, s.t - lastT)); lastT = s.t;
     const p = s.player;
     player.position.set(p.x, Math.abs(Math.sin(s.t * 9)) * (p.speed > 0.3 ? 0.08 : 0), p.z); player.rotation.y = p.dir;
-    // pull the camera back on tall (portrait) screens so you can see to the sides
-    const k = camera.aspect < 1 ? 1.55 : (camera.aspect > 2 ? 0.8 : 1);
-    camera.position.set(p.x, CFG.camera.height * k, p.z + CFG.camera.back * k); camera.lookAt(p.x, 0.5, p.z - 1);
+    const penView = s.view === 'pen';
+    world.visible = player.visible = !penView; penGroup.visible = penView;
+    if (penView) { // frame the whole pen whatever the screen shape
+      const vt = Math.tan(CFG.camera.fov * Math.PI / 360), need = CFG.pen.radius + 1.2;
+      const dist = Math.max(need * 0.98 / vt, need / (vt * camera.aspect)); labelK = Math.max(1, dist / 17);
+      camera.position.set(0, dist * 0.8, dist * 0.6); camera.lookAt(0, 0, 0.4);
+    } else { // pull the camera back on tall (portrait) screens so you can see to the sides
+      const k = camera.aspect < 1 ? 1.55 : (camera.aspect > 2 ? 0.8 : 1);
+      camera.position.set(p.x, CFG.camera.height * k, p.z + CFG.camera.back * k); camera.lookAt(p.x, 0.5, p.z - 1); labelK = 1; }
+    const seen = new Set();
+    for (const e of s.out) { seen.add(e.cardId);
+      let v = oMeshes.get(e.cardId); if (!v) { v = buildCreature(e, true); oMeshes.set(e.cardId, v); }
+      v.g.visible = (e.place === 'pen') === penView; v.g.position.set(e.x, 0, e.z); v.inner.rotation.y = e.dir;
+      const nap = e.state === 'nap';
+      v.inner.position.y = e.hopT > 0 ? Math.abs(Math.sin(e.hopT * 12)) * 0.45 : (e.moving ? Math.abs(Math.sin(s.t * (e.state === 'chase' || e.state === 'run' ? 13 : 8) + e.seed)) * 0.13 : 0);
+      v.inner.rotation.z = nap ? 1.2 : 0; v.inner.scale.setScalar(e.size * (nap ? 1 + Math.sin(s.t * 2) * 0.03 : 1));
+      v.label.position.y = 1.75 * e.size + 0.25 * labelK; v.label.scale.set(1.9 * labelK, 0.6 * labelK, 1); v.emote.scale.setScalar(0.9 * labelK); v.emote.visible = !!e.emote; if (e.emote) { v.emote.material.map = emoteTex[e.emote]; v.emote.position.set(0.75, 1.6 * e.size + 0.2 + Math.sin(s.t * 5) * 0.06, 0); } }
+    for (const [id, v] of oMeshes) if (!seen.has(id)) { outGroup.remove(v.g); oMeshes.delete(id); }
 
     s.bushes.forEach((b, i) => bushMeshes[i].forEach((k2, j) => { k2.visible = j < b.berries * 2; }));
 
@@ -123,5 +171,5 @@ export function createRenderer(canvas) {
       q.m.position.x += q.vx * dt; q.m.position.y = Math.max(0.1, q.m.position.y + q.vy * dt); q.m.position.z += q.vz * dt; if (q.life <= 0) q.m.visible = false; }
     renderer.render(scene, camera);
   }
-  return { draw, burst };
+  return { draw, burst, pick };
 }

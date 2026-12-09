@@ -2,3 +2,6 @@ Done: vertical slice v0.1 (explore, berries, trust, scare, card catch via Web NF
 Next: the pen (tap a held card to bring its creature out).
 Known/unverified: real NFC taps on the phone (may be blocked inside the artifact viewer; needs own site e.g. GitHub Pages); placeholder creature shapes and synth sounds.
 2026-12-09: Hunter confirmed real NFC card taps catch creatures on his phone (GitHub Pages site). Added install-as-app manifest + icon.
+Done v0.2: followers (max 3), pen screen (max 6, wander/visit/chase/nap, tap to pet), pretend tap in card list. 17 rule tests + 3 viewports green.
+Next: real 3D creature models (Higgsfield) and recorded sounds; then item/habitat cards.
+Defaults picked in v0.2: pen holds 6, 3 followers, pen props (pond, ball, flowers), bold=chase / curious+shy=visit.

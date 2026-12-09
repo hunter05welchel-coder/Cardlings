@@ -26,7 +26,7 @@ test('full chain: berry -> walks over -> eats -> trust -> ready -> card catch ->
   SIM.throwBerry(s); run(s, 4); drain(); assert.equal(c.trust, 1); assert.ok(ev.includes('ready'));
   const r = SIM.tapCard(s, 'CARD-A'); assert.equal(r.result, 'caught'); assert.equal(s.creatures.length, 0);
   assert.equal(s.cards['CARD-A'].seed, c.seed); assert.equal(s.cards['CARD-A'].name, c.name);
-  assert.equal(SIM.tapCard(s, 'CARD-A').result, 'held'); assert.equal(Object.keys(s.cards).length, 1);
+  assert.equal(SIM.tapCard(s, 'CARD-A').result, 'follow', 'tapping it again brings the creature out'); assert.equal(Object.keys(s.cards).length, 1);
 });
 test('running near a shy creature scares it and costs trust', () => {
   const s = SIM.newGame(3); const c = lone(s, { personality: 'shy', trust: 0.5, x: 5 });
@@ -43,6 +43,35 @@ test('save keeps cards and berries', () => { const s = SIM.newGame(9); lone(s, {
   const s2 = SIM.newGame(10, JSON.parse(JSON.stringify(SIM.saveData(s)))); assert.equal(s2.berries, 7); assert.equal(s2.cards.X1.cardId, 'X1'); });
 test('player cannot leave the world or walk through trees', () => { const s = SIM.newGame(11); s.creatures.length = 0; run(s, 20, { mx: 1, mz: 0 }); assert.ok(s.player.x <= CFG.world.size / 2 - 1 + 1e-6);
   for (const t of s.trees) assert.ok(Math.hypot(s.player.x - t.x, s.player.z - t.z) >= CFG.player.radius + t.r * 0.55 - 1e-6); });
+
+const grant = (s, n) => { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(500 + i * 91), id = 'G' + i; s.cards[id] = { ...t, cardId: id, level: 1, caughtAt: i, where: 'card' }; } };
+test('held card in the wild: tap -> follows you, tap again -> back on card', () => {
+  const s = SIM.newGame(21); s.creatures.length = 0; s.trees.length = 0; grant(s, 1);
+  assert.equal(SIM.tapCard(s, 'G0').result, 'follow'); assert.equal(s.cards.G0.where, 'follow'); assert.equal(SIM.countOut(s, 'follow'), 1);
+  run(s, 5, { mx: 1, mz: 0 }); const e = s.out[0]; assert.ok(s.player.x > 20); assert.ok(Math.hypot(e.x - s.player.x, e.z - s.player.z) < 3, 'follower kept up');
+  assert.equal(SIM.tapCard(s, 'G0').result, 'in'); assert.equal(s.out.length, 0); assert.equal(s.cards.G0.where, 'card');
+});
+test('only 3 can follow at once', () => { const s = SIM.newGame(22); grant(s, 4); for (let i = 0; i < 3; i++) assert.equal(SIM.tapCard(s, 'G' + i).result, 'follow'); assert.equal(SIM.tapCard(s, 'G3').result, 'full'); assert.equal(s.cards.G3.where, 'card'); });
+test('pen: tap in, tap out, follower moves into pen, pen creature can come follow, pen has a limit', () => {
+  const s = SIM.newGame(23); grant(s, 8); SIM.tapCard(s, 'G0'); SIM.setView(s, 'pen');
+  assert.equal(SIM.tapCard(s, 'G0').result, 'pen', 'follower goes into the pen'); assert.equal(SIM.countOut(s, 'follow'), 0);
+  assert.equal(SIM.tapCard(s, 'G1').result, 'pen'); assert.equal(SIM.tapCard(s, 'G1').result, 'in'); assert.equal(s.cards.G1.where, 'card');
+  assert.equal(SIM.tapCard(s, 'NEW').result, 'blank', 'blank card cannot catch in the pen');
+  for (let i = 1; i < 6; i++) assert.equal(SIM.tapCard(s, 'G' + i).result, 'pen'); assert.equal(SIM.tapCard(s, 'G6').result, 'full');
+  SIM.setView(s, 'world'); assert.equal(SIM.tapCard(s, 'G0').result, 'follow'); assert.equal(SIM.countOut(s, 'pen'), 5); assert.equal(s.out.filter(e => e.cardId === 'G0').length, 1);
+});
+test('pen life: 6 creatures for 3 minutes stay inside, never break, and actually interact', () => {
+  const s = SIM.newGame(24); grant(s, 6); SIM.setView(s, 'pen'); for (let i = 0; i < 6; i++) SIM.tapCard(s, 'G' + i); const seen = new Set(), states = new Set();
+  for (let i = 0; i < 180 * 60; i++) { SIM.update(s, 1 / 60, { mx: 0, mz: 0 }); for (const e of s.events) seen.add(e.type); s.events.length = 0;
+    for (const e of s.out) { states.add(e.state); if (!(Math.hypot(e.x, e.z) <= CFG.pen.radius)) throw new Error('left the pen or NaN: ' + e.x + ',' + e.z); } }
+  assert.ok(seen.has('greet'), 'a visit happened'); assert.ok(states.has('nap') && states.has('walk'), 'napped and walked');
+  if (s.out.some(e => e.personality === 'bold')) assert.ok(seen.has('tag') || states.has('chase'), 'a chase happened');
+});
+test('the wild is frozen while you are in the pen', () => { const s = SIM.newGame(25); const before = JSON.stringify(s.creatures.map(c => [c.x, c.z, c.trust])); SIM.setView(s, 'pen'); run(s, 20); assert.equal(JSON.stringify(s.creatures.map(c => [c.x, c.z, c.trust])), before); });
+test('petting wakes a napper and shows a heart', () => { const s = SIM.newGame(26); grant(s, 1); SIM.setView(s, 'pen'); SIM.tapCard(s, 'G0'); const e = s.out[0]; e.state = 'nap'; e.timer = 9; e.emote = 'z';
+  assert.equal(SIM.pet(s, 'G0'), true); assert.equal(e.state, 'idle'); assert.equal(e.emote, 'heart'); run(s, 2); assert.equal(e.emote, null); });
+test('save remembers who is following and who is in the pen', () => { const s = SIM.newGame(27); grant(s, 3); SIM.tapCard(s, 'G0'); SIM.setView(s, 'pen'); SIM.tapCard(s, 'G1');
+  const s2 = SIM.newGame(28, JSON.parse(JSON.stringify(SIM.saveData(s)))); assert.equal(SIM.countOut(s2, 'follow'), 1); assert.equal(SIM.countOut(s2, 'pen'), 1); assert.equal(s2.cards.G2.where, 'card'); });
 
 console.log('Build'); execSync('npx vite build', { cwd: root, stdio: 'pipe' });
 
@@ -80,7 +109,26 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     await page.screenshot({ path: `${root}/shots/${vp.n}-4-caught.png` });
     await press('#btnCol'); await page.evaluate(() => advanceTime(50));
     assert.equal(await page.locator('#colList .row').count(), 1, 'collection lists the creature'); await page.screenshot({ path: `${root}/shots/${vp.n}-5-cards.png` });
-    await press('#btnColClose');
+    // bring it out with a (pretend) tap of its card: it follows
+    await page.locator('#colList .tapbtn').first().click({ force: true }); await page.evaluate(() => advanceTime(300));
+    let g = await txt(); assert.equal(g.following, 1, 'tapping the held card brings it out'); assert.equal(g.mode, 'play');
+    await page.keyboard.down('ArrowRight'); await page.evaluate(() => advanceTime(900)); await page.keyboard.up('ArrowRight'); await page.evaluate(() => advanceTime(300));
+    await page.screenshot({ path: `${root}/shots/${vp.n}-6-follower.png` });
+    // the pen screen
+    await press('#btnPen'); await page.evaluate(() => advanceTime(50)); g = await txt(); assert.equal(g.view, 'pen');
+    assert.equal(await page.locator('#btnBerry').isVisible(), false, 'berry button hidden in pen');
+    await page.evaluate(() => { __test.grant(5); const id = Object.keys(__test.state.cards).find(k => __test.state.cards[k].where === 'follow'); __test.tapCard(id); for (let i = 0; i < 5; i++) __test.tapCard('grant-' + i); });
+    await page.evaluate(() => advanceTime(9000)); g = await txt(); assert.equal(g.inPen, 6); assert.equal(g.following, 0);
+    // pet one by really touching it on screen
+    const spot = await page.evaluate(() => { const s = __test.state, e = s.out[0]; e.state = 'nap'; e.timer = 30; e.emote = 'z'; advanceTime(16);
+      for (let y = 40; y < innerHeight - 20; y += 6) for (let x = 10; x < innerWidth - 10; x += 6) if (__test.pick(x, y) === e.cardId && document.elementFromPoint(x, y)?.id === 'c') return { x, y, id: e.cardId }; return null; });
+    assert.ok(spot, 'found the creature on screen'); await page.screenshot({ path: `${root}/shots/${vp.n}-7-pen.png` });
+    if (vp.t) await page.touchscreen.tap(spot.x, spot.y); else await page.mouse.click(spot.x, spot.y);
+    await page.evaluate(() => advanceTime(100));
+    const petted = await page.evaluate(id => { const e = __test.state.out.find(x => x.cardId === id); return { st: e.state, em: e.emote }; }, spot.id);
+    assert.equal(petted.em, 'heart', 'touching a creature pets it'); assert.notEqual(petted.st, 'nap');
+    await page.screenshot({ path: `${root}/shots/${vp.n}-8-pet.png` });
+    await press('#btnPen'); await page.evaluate(() => advanceTime(50)); g = await txt(); assert.equal(g.view, 'world'); assert.equal(await page.locator('#btnBerry').isVisible(), true);
     if (errors.length) throw new Error('console: ' + errors.join(' | '));
     console.log('  ok  ' + vp.n);
   } catch (err) { fails++; console.log('  FAIL ' + vp.n + '\n       ' + err.message.split('\n')[0]); await page.screenshot({ path: `${root}/shots/${vp.n}-FAIL.png` }).catch(() => {}); }
