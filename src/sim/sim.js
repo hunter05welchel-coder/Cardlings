@@ -206,11 +206,45 @@ export function nearestReady(s) {
 // A creature is on a card, following you, or in the pen. A card is only "full" while a creature is on it,
 // so once a creature is out, that card is empty again and can catch or carry another.
 function migrate(save) {
-  if (!save) return {};
-  if (save.owned) return save.owned;
-  const owned = {}; let i = 0;               // v1 saves were keyed by card
-  for (const rec of Object.values(save.cards || {})) { const id = 'k' + (++i), where = rec.where || 'card'; owned[id] = { ...rec, id, where, cardId: where === 'card' ? rec.cardId : null }; }
-  return owned;
+  if (!save || typeof save !== 'object') return {};
+  let owned = {};
+  if (save.owned && typeof save.owned === 'object') owned = save.owned;
+  else { let i = 0;                          // v1 saves were keyed by card
+    for (const rec of Object.values(save.cards || {})) { const id = 'k' + (++i), where = rec.where || 'card'; owned[id] = { ...rec, id, where, cardId: where === 'card' ? rec.cardId : null }; } }
+  return repair(owned);
+}
+// Never lose a creature to bad data: fix what can be fixed, and anything that can't keep its card goes to the pen.
+export function repair(owned) {
+  const out = {}, usedCards = new Set(); let n = 0;
+  for (const [key, r] of Object.entries(owned)) {
+    if (!r || typeof r !== 'object' || !Number.isFinite(r.seed)) continue;      // not a creature at all
+    const t = makeTraits(r.seed), rec = { ...t, level: 1, caughtAt: 0, ...r, id: key };
+    for (const k of ['hue', 'size']) if (!Number.isFinite(rec[k])) rec[k] = t[k];
+    if (!CFG.personality[rec.personality]) rec.personality = t.personality;
+    if (!CFG.families[rec.family]) { rec.family = t.family; rec.species = t.species; }
+    if (!['card', 'follow', 'pen'].includes(rec.where)) rec.where = 'pen';
+    if (rec.where === 'card') { if (!rec.cardId || usedCards.has(rec.cardId)) { rec.where = 'pen'; rec.cardId = null; } else usedCards.add(rec.cardId); } else rec.cardId = null;
+    if (rec.where === 'follow' && ++n > CFG.pen.followMax) rec.where = 'pen';
+    rec.active = false; out[key] = rec;
+  }
+  return out;
+}
+// Used by the tests after every random action, and by the in-game error report.
+export function problems(s) {
+  const bad = [], ids = s.out.map(e => e.id), cards = new Set();
+  if (new Set(ids).size !== ids.length) bad.push('same creature is out twice');
+  for (const e of s.out) { const r = s.owned[e.id]; if (!r) bad.push('out creature not owned: ' + e.id); else if (r.where !== e.place) bad.push(`${e.id} is shown as ${e.place} but saved as ${r.where}`);
+    if (!Number.isFinite(e.x) || !Number.isFinite(e.z)) bad.push(e.id + ' has a broken position'); }
+  for (const r of Object.values(s.owned)) {
+    const shown = ids.includes(r.id);
+    if (r.where === 'card') { if (!r.cardId) bad.push(r.id + ' is on a card with no ID'); if (cards.has(r.cardId)) bad.push('two creatures on card ' + r.cardId); cards.add(r.cardId); if (shown) bad.push(r.id + ' is on a card but also out'); }
+    else { if (r.cardId) bad.push(r.id + ' is out but still holds card ' + r.cardId); if (r.where === 'follow' && !shown) bad.push(r.id + ' follows but is missing');
+      if (r.where === 'pen' && !!r.active !== shown) bad.push(r.id + ' pen shown/resting mismatch'); }
+  }
+  if (countOut(s, 'pen') > CFG.pen.active) bad.push('too many walking in the pen'); if (countOut(s, 'follow') > CFG.pen.followMax) bad.push('too many followers');
+  if (resting(s).length && countOut(s, 'pen') < CFG.pen.active) bad.push('creatures resting while there is room');
+  if (s.selected && !s.owned[s.selected]) bad.push('selected creature does not exist');
+  return bad;
 }
 const newId = s => { while (s.owned['k' + s.ownSeq]) s.ownSeq++; return 'k' + s.ownSeq; };
 export const onCard = (s, cardId) => Object.values(s.owned).find(r => r.where === 'card' && r.cardId === cardId) || null;

@@ -6,7 +6,11 @@ import { sfx, unlockAudio } from './audio/audio.js';
 const $ = id => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
 const SAVE_KEY = 'cardlings-save-v1';
-const load = () => { if (TEST) return null; try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { return null; } };
+const VERSION = __VERSION__;
+// Loading is careful on purpose: keep a copy of the save from the start of every session, and never overwrite a save we could not read.
+const load = () => { if (TEST) return null; let raw = null;
+  try { raw = localStorage.getItem(SAVE_KEY); if (!raw) return null; const data = JSON.parse(raw); localStorage.setItem(SAVE_KEY + '-prev', raw); return data; }
+  catch { try { if (raw) localStorage.setItem(SAVE_KEY + '-unreadable', raw); } catch {} return null; } };
 const save = () => { if (TEST) return; try { localStorage.setItem(SAVE_KEY, JSON.stringify(SIM.saveData(state))); } catch {} };
 
 let state = SIM.newGame(Date.now() % 100000, load());
@@ -40,12 +44,14 @@ function readInput() {
 }
 
 // ---------- cards: real NFC when the browser allows it, pretend cards otherwise ----------
-const nfc = { supported: 'NDEFReader' in window, scanning: false, blocked: false };
+const nfc = { supported: 'NDEFReader' in window, scanning: false, blocked: false, lastId: null, lastAt: 0 };
 const emptyPretend = () => { let n = 1; while (SIM.onCard(state, 'pretend-' + n)) n++; return 'pretend-' + n; };
 function setNfcBadge(text) { const el = $('nfc'); el.textContent = text; el.style.display = text ? '' : 'none'; }
 async function startNfc() {
   try { const reader = new NDEFReader(); await reader.scan();
-    reader.onreading = ev => onCard(ev.serialNumber || fallbackId(ev));
+    reader.onreading = ev => { const id = ev.serialNumber || fallbackId(ev), now = Date.now();
+      if (id === nfc.lastId && now - nfc.lastAt < CFG.cardRepeatMs) { nfc.lastAt = now; return; } // a card held in place reads over and over: count it once
+      nfc.lastId = id; nfc.lastAt = now; onCard(id); };
     reader.onreadingerror = () => toast('Could not read that card. Hold it still and try again.');
     nfc.scanning = true; setNfcBadge('Card reader on'); toast('Card reader is on. Hold a card to the back of your phone.');
   } catch (err) { nfc.blocked = true; setNfcBadge('Pretend cards'); toast('Real cards are blocked on this page, so CARD uses pretend cards for now.'); }
@@ -113,6 +119,15 @@ $('berryPill').addEventListener('click', () => { if (++dbgTaps === 5) { const d 
   add('Wipe save', () => { try { localStorage.removeItem(SAVE_KEY); } catch {} location.reload(); }); } });
 function nearest() { let b = null, bd = 1e9; for (const c of state.creatures) { const d = Math.hypot(c.x - state.player.x, c.z - state.player.z); if (d < bd) { bd = d; b = c; } } return b; }
 
+// ---------- if something breaks on the phone, show a report Hunter can copy and send ----------
+let reported = false;
+function report(msg) { if (reported) return; reported = true; let snap = ''; try { snap = SIM.toText(state) + ' | ' + SIM.problems(state).join('; '); } catch {}
+  const text = `Cardlings ${VERSION} error: ${msg}\n${snap}\n${navigator.userAgent}`; const bar = $('err'); bar.style.display = 'block'; bar.textContent = 'Something broke. Tap here to copy a report for Claude.';
+  bar.onclick = () => { navigator.clipboard?.writeText(text).then(() => { bar.textContent = 'Report copied. Paste it to Claude. (Tap to hide)'; bar.onclick = () => { bar.style.display = 'none'; }; }).catch(() => { bar.textContent = text; }); }; }
+addEventListener('error', e => report(e.message + ' @' + (e.filename || '').split('/').pop() + ':' + e.lineno));
+addEventListener('unhandledrejection', e => report('promise: ' + (e.reason?.message || e.reason)));
+$('ver').textContent = 'v' + VERSION;
+
 // ---------- loop ----------
 const STEP = 1000 / 60; let acc = 0, last = performance.now(), manual = TEST;
 function step(dt) { readInput(); SIM.update(state, dt, input); handleEvents(); syncHud(dt); }
@@ -126,5 +141,5 @@ requestAnimationFrame(frame);
 window.advanceTime = ms => { manual = true; for (let i = 0, n = Math.max(1, Math.round(ms / STEP)); i < n; i++) step(STEP / 1000); R.draw(state); };
 window.render_game_to_text = () => SIM.toText(state);
 window.__test = { newGame(seed) { state = SIM.newGame(seed); $('start').style.display = 'none'; return state; },
-  get state() { return state; }, tapCard: onCard, setView: v => SIM.setView(state, v), pet: id => SIM.pet(state, id), pick: (x, y) => R.pick(x, y, state),
+  get state() { return state; }, tapCard: onCard, VERSION, problems: () => SIM.problems(state), setView: v => SIM.setView(state, v), pet: id => SIM.pet(state, id), pick: (x, y) => R.pick(x, y, state),
   grant(n) { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(1000 + i * 37), id = 'g' + i; state.owned[id] = { ...t, id, cardId: 'grant-' + i, level: 1, caughtAt: i, where: 'card', active: false }; } }, throwBerry: doBerry, nearest, CFG };

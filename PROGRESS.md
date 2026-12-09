@@ -7,3 +7,4 @@ Next: real 3D creature models (Higgsfield) and recorded sounds; then item/habita
 Defaults picked in v0.2: pen holds 6, 3 followers, pen props (pond, ball, flowers), bold=chase / curious+shy=visit.
 Done v0.3: creatures separate from cards (save v2, v1 migrates); empty card picks up follower (touched one, else front of line) or touched pen creature; swap; unlimited pen with 14 walking + hut that rotates resters. 21 rule tests + 3 viewports green.
 Defaults picked in v0.3: 14 walking at once, touch the hut to rotate, selection lasts 10 s, catching beats picking a follower up, tapping a follower on screen selects it.
+Done v0.4.0 (safeguards): self-repairing saves, session-start backup copy, unreadable saves kept aside, same-card repeat guard for real NFC, on-screen error report, version on screen, chaos test, old-save fixtures, size limit, ship.sh, CLAUDE.md.

@@ -1,0 +1,61 @@
+{
+ "v": 1,
+ "berries": 5,
+ "cards": {
+  "04:a1:b2": {
+   "seed": 11,
+   "family": "alien",
+   "species": "Zenyth",
+   "hue": 0.5097306707710958,
+   "size": 1.1,
+   "personality": "bold",
+   "shiny": false,
+   "name": "Moble",
+   "cardId": "04:a1:b2",
+   "level": 1,
+   "caughtAt": 1,
+   "where": "card"
+  },
+  "04:c3": {
+   "seed": 12,
+   "family": "critter",
+   "species": "Mopfox",
+   "hue": 0.07721449598437169,
+   "size": 1.27,
+   "personality": "shy",
+   "shiny": true,
+   "name": "Kipto",
+   "cardId": "04:c3",
+   "level": 1,
+   "caughtAt": 2,
+   "where": "pen"
+  },
+  "04:d4": {
+   "seed": 13,
+   "family": "alien",
+   "species": "Zenyth",
+   "hue": 0.4613531760778278,
+   "size": 0.82,
+   "personality": "shy",
+   "shiny": true,
+   "name": "Pipmo",
+   "cardId": "04:d4",
+   "level": 1,
+   "caughtAt": 3,
+   "where": "follow"
+  },
+  "04:e5": {
+   "seed": 14,
+   "family": "critter",
+   "species": "Bumblehare",
+   "hue": 0.12096300029195839,
+   "size": 0.98,
+   "personality": "shy",
+   "shiny": false,
+   "name": "Kipbo",
+   "cardId": "04:e5",
+   "level": 1,
+   "caughtAt": 4
+  }
+ }
+}

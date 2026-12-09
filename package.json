@@ -1,12 +1,13 @@
 {
   "name": "cardlings",
-  "version": "1.0.0",
+  "version": "0.4.0",
   "description": "",
   "main": "index.js",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "check": "NODE_PATH=$(npm root -g) node tools/check.mjs"
+    "check": "NODE_PATH=$(npm root -g) node tools/check.mjs",
+    "ship": "./ship.sh"
   },
   "keywords": [],
   "author": "",

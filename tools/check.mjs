@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import * as SIM from '../src/sim/sim.js';
 import { CFG } from '../src/config.js';
 
@@ -86,8 +87,39 @@ test('save remembers cards, followers and the pen (and old saves still load)', (
   const old = { v: 1, berries: 2, cards: { A: { ...SIM.makeTraits(5), cardId: 'A', where: 'card', caughtAt: 1 }, B: { ...SIM.makeTraits(6), cardId: 'B', where: 'pen', caughtAt: 2 } } };
   const s3 = SIM.newGame(29, old); assert.equal(Object.keys(s3.owned).length, 2); assert.ok(SIM.onCard(s3, 'A')); assert.equal(SIM.onCard(s3, 'B'), null); assert.equal(SIM.count(s3, 'pen'), 1); });
 
+test('every old save file still loads with no creature lost (one fixture per save version, never deleted)', () => {
+  const dir = path.join(root, 'tools/fixtures'), files = readdirSync(dir).filter(f => f.endsWith('.json')); assert.ok(files.length >= 2);
+  for (const f of files) { const data = JSON.parse(readFileSync(path.join(dir, f))), want = Object.keys(data.owned || data.cards).length;
+    const s = SIM.newGame(1, data); assert.equal(Object.keys(s.owned).length, want, f + ' lost a creature'); assert.deepEqual(SIM.problems(s), [], f); assert.equal(s.berries, data.berries);
+    const again = SIM.newGame(2, JSON.parse(JSON.stringify(SIM.saveData(s)))); assert.equal(Object.keys(again.owned).length, want); assert.deepEqual(SIM.problems(again), []); }
+});
+test('damaged saves are repaired, not wiped: junk fields fixed, two creatures on one card both survive', () => {
+  const t = SIM.makeTraits(9), bad = { v: 2, berries: 3, owned: { a: { ...t, id: 'a', where: 'card', cardId: 'X' }, b: { ...SIM.makeTraits(8), id: 'zzz', where: 'card', cardId: 'X' },
+    c: { seed: 44, where: 'moon', hue: 'red', personality: 'angry', family: 'robot' }, d: null, e: { name: 'no seed' }, f: { ...t, where: 'card' },
+    g: { ...t, where: 'follow' }, h: { ...t, where: 'follow' }, i: { ...t, where: 'follow' }, j: { ...t, where: 'follow', cardId: 'Q' } } };
+  const s = SIM.newGame(1, bad); assert.deepEqual(Object.keys(s.owned).sort(), ['a', 'b', 'c', 'f', 'g', 'h', 'i', 'j']); assert.deepEqual(SIM.problems(s), []);
+  assert.equal(SIM.onCard(s, 'X').id, 'a'); assert.equal(s.owned.b.where, 'pen'); assert.equal(s.owned.c.where, 'pen'); assert.ok(Number.isFinite(s.owned.c.hue)); assert.equal(SIM.countOut(s, 'follow'), 3);
+  for (const junk of [null, 5, 'x', [], { owned: 7 }, { cards: null }]) assert.deepEqual(SIM.problems(SIM.newGame(1, junk)), []);
+});
+test('chaos: 5 x 20,000 random taps, touches, screen switches, catches and save/loads never break a rule or lose a creature', () => {
+  for (let seed = 1; seed <= 5; seed++) { let s = SIM.newGame(seed); const r = SIM.rng(seed * 99), cards = Array.from({ length: 9 }, (_, i) => 'C' + i); let owned = 0;
+    for (let i = 0; i < 20000; i++) { const k = r();
+      if (k < 0.34) SIM.tapCard(s, cards[Math.floor(r() * cards.length)]);
+      else if (k < 0.46) { const e = s.out[Math.floor(r() * s.out.length)]; if (e) SIM.pet(s, e.id); }
+      else if (k < 0.54) SIM.setView(s, s.view === 'pen' ? 'world' : 'pen');
+      else if (k < 0.58) SIM.rotatePen(s);
+      else if (k < 0.70 && s.creatures.length) { const c = s.creatures[0]; c.trust = 1; c.x = s.player.x + 1; c.z = s.player.z; }
+      else if (k < 0.72) s = SIM.newGame(seed + i, JSON.parse(JSON.stringify(SIM.saveData(s))));
+      else if (k < 0.75) SIM.throwBerry(s);
+      else for (let j = 0; j < 20; j++) SIM.update(s, 1 / 60, { mx: r() * 2 - 1, mz: r() * 2 - 1 });
+      s.events.length = 0; const bad = SIM.problems(s); if (bad.length) throw new Error(`seed ${seed} step ${i}: ${bad[0]}`);
+      const n = Object.keys(s.owned).length; if (n < owned) throw new Error(`seed ${seed} step ${i}: a creature vanished`); owned = n; }
+    assert.ok(owned > 15, 'chaos actually caught creatures: ' + owned); }
+});
+
 console.log('Build'); execSync('npx vite build', { cwd: root, stdio: 'pipe' });
 
+{ const kb = statSync(path.join(root, 'dist/index.html')).size / 1024; test(`game file is ${kb.toFixed(0)} KB (limit 8000 so it stays quick to load on the phone)`, () => assert.ok(kb < 8000)); }
 console.log('Browser scenarios');
 const { chromium } = createRequire(import.meta.url)('playwright');
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -103,6 +135,7 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     await page.screenshot({ path: `${root}/shots/${vp.n}-1-start.png` });
     const fits = await page.evaluate(() => { const r = document.getElementById('btnPlay').getBoundingClientRect(); return r.bottom <= innerHeight && r.top >= 0; });
     assert.ok(fits, 'Play button is on screen');
+    assert.match(await page.locator('#ver').textContent(), /^v\d+\.\d+\.\d+$/, 'version number shows'); assert.equal(await page.locator('#err').isVisible(), false);
     await press('#btnPlay'); await page.evaluate(() => { __test.newGame(42); });
     // move with real input: keyboard, then a drag
     const a = await txt(); await page.keyboard.down('ArrowRight'); await page.evaluate(() => advanceTime(500)); await page.keyboard.up('ArrowRight');
@@ -152,6 +185,7 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     assert.ok(hut, 'hut can be touched'); const before = await page.evaluate(() => __test.state.out.map(e => e.id).join());
     if (vp.t) await page.touchscreen.tap(hut.x, hut.y); else await page.mouse.click(hut.x, hut.y);
     await page.evaluate(() => advanceTime(100)); assert.notEqual(await page.evaluate(() => __test.state.out.map(e => e.id).join()), before, 'hut swapped who is out');
+    assert.deepEqual(await page.evaluate(() => __test.problems()), [], 'no broken rules after the whole run');
     await press('#btnPen'); await page.evaluate(() => advanceTime(50)); g = await txt(); assert.equal(g.view, 'world'); assert.equal(await page.locator('#btnBerry').isVisible(), true);
     if (errors.length) throw new Error('console: ' + errors.join(' | '));
     console.log('  ok  ' + vp.n);
@@ -162,5 +196,18 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
 { const ctx = await browser.newContext({ viewport: { width: 412, height: 915 } }); const page = await ctx.newPage(); await page.goto(url); await page.locator('#btnPlay').click();
   const r = await page.evaluate(() => new Promise(res => { const ts = []; let l = performance.now(); const f = n => { ts.push(n - l); l = n; ts.length < 180 ? requestAnimationFrame(f) : res(ts); }; requestAnimationFrame(f); }));
   r.sort((x, y) => x - y); console.log(`  frame time (software GPU): avg ${(r.reduce((x, y) => x + y) / r.length).toFixed(1)} ms, p95 ${r[Math.floor(r.length * 0.95)].toFixed(1)} ms`); await ctx.close(); }
+// the error report bar really appears when something breaks, and save safety really works in a browser
+{ const ctx = await browser.newContext({ viewport: { width: 412, height: 915 } }); const page = await ctx.newPage();
+  try { await page.goto(url); await page.evaluate(() => setTimeout(() => { throw new Error('test boom'); }, 0)); await page.waitForTimeout(200);
+    assert.equal(await page.locator('#err').isVisible(), true, 'error bar shows'); assert.match(await page.locator('#err').textContent(), /Something broke/);
+    // plant saves before the game's own code runs (the game saves when a page closes, so they can't be planted on a live page)
+    const plant = async v => { const pg = await ctx.newPage(); await pg.addInitScript(val => { if (!sessionStorage.planted) { sessionStorage.planted = 1; localStorage.setItem('cardlings-save-v1', val); } }, v); await pg.goto(url); return pg; };
+    const p2 = await plant('{not json');
+    assert.equal(await p2.evaluate(() => localStorage.getItem('cardlings-save-v1-unreadable')), '{not json', 'unreadable save is kept aside, not destroyed'); await p2.close();
+    const fx = readFileSync(path.join(root, 'tools/fixtures/save-v2.json'), 'utf8'); const page3 = await plant(fx);
+    assert.equal(await page3.evaluate(() => localStorage.getItem('cardlings-save-v1-prev')), fx, 'backup copy made at start of session');
+    assert.equal(await page3.evaluate(() => Object.keys(__test.state.owned).length), 5, 'real save loads in the browser'); console.log('  ok  error report + save safety');
+  } catch (err) { fails++; console.log('  FAIL error report + save safety\n       ' + err.message.split('\n')[0]); }
+  await ctx.close(); }
 await browser.close();
 console.log(fails ? `\n${fails} FAILED` : '\nALL CHECKS PASSED'); process.exit(fails ? 1 : 0);

@@ -28,4 +28,5 @@ export const CFG = {
   pen: { radius: 7.5, active: 14, selectTime: 10, hut: { x: 4.8, z: -4.6 }, followMax: 3, walkSpeed: 1.4, chaseSpeed: 3.6, followGap: 1.7 },
   camera: { height: 17, back: 11, fov: 46 },
   toastTime: 3.2,
+  cardRepeatMs: 1800,   // ignore the same real card read again within this time
 };
