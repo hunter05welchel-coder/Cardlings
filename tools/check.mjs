@@ -101,6 +101,21 @@ test('damaged saves are repaired, not wiped: junk fields fixed, two creatures on
   assert.equal(SIM.onCard(s, 'X').id, 'a'); assert.equal(s.owned.b.where, 'pen'); assert.equal(s.owned.c.where, 'pen'); assert.ok(Number.isFinite(s.owned.c.hue)); assert.equal(SIM.countOut(s, 'follow'), 3);
   for (const junk of [null, 5, 'x', [], { owned: 7 }, { cards: null }]) assert.deepEqual(SIM.problems(SIM.newGame(1, junk)), []);
 });
+test('backup code: copy out, paste in, nothing lost; damaged or wrong codes are refused', () => {
+  const s = SIM.newGame(41); grant(s, 6); tap(s, 'G0'); SIM.setView(s, 'pen'); tap(s, 'G1'); s.berries = 9; s.owned.g2.name = 'Zoë ★';
+  const code = SIM.exportCode(s); assert.match(code, /^CARDLINGS1\.[A-Za-z0-9_-]+\.[a-z0-9]+$/);
+  const r = SIM.importCode('  ' + code.slice(0, 30) + '\n' + code.slice(30) + '  '); assert.equal(r.ok, true); assert.equal(r.creatures, 6); assert.equal(r.berries, 9);
+  const s2 = SIM.newGame(42, r.data); assert.equal(Object.keys(s2.owned).length, 6); assert.equal(s2.owned.g2.name, 'Zoë ★'); assert.equal(SIM.onCard(s2, 'G3').id, 'g3'); assert.equal(SIM.count(s2, 'pen'), 1); assert.deepEqual(SIM.problems(s2), []);
+  assert.equal(SIM.importCode(code.slice(0, -8)).ok, false); assert.equal(SIM.importCode(code.replace(/\.(.)/, (m, c) => '.' + (c === 'A' ? 'B' : 'A'))).ok, false);
+  for (const junk of ['', 'hello', 'CARDLINGS1..', null, 'CARDLINGS1.e30.' ]) assert.equal(SIM.importCode(junk).ok, false, String(junk));
+});
+test('effects get told where things happen (every visible event carries a position)', () => {
+  const s = SIM.newGame(43); const c = lone(s, { personality: 'shy', trust: 0.9, x: 3 }); s.berries = 3; const seen = {};
+  const drain = () => { for (const e of s.events) seen[e.type] = e; s.events.length = 0; };
+  SIM.throwBerry(s); run(s, 4); drain(); SIM.tapCard(s, 'A'); drain(); SIM.tapCard(s, 'A'); drain(); SIM.pet(s, s.out[0].id); drain(); SIM.tapCard(s, 'B'); drain();
+  for (const t of ['eatStart', 'ate', 'ready', 'caught', 'cardOut', 'pet', 'cardIn']) { assert.ok(seen[t], t + ' fired'); assert.ok(Number.isFinite(seen[t].x) && Number.isFinite(seen[t].z), t + ' has a position'); }
+  assert.equal(seen.caught.name, c.name); assert.ok(seen.cardOut.name && seen.cardIn.name);
+});
 test('chaos: 5 x 20,000 random taps, touches, screen switches, catches and save/loads never break a rule or lose a creature', () => {
   for (let seed = 1; seed <= 5; seed++) { let s = SIM.newGame(seed); const r = SIM.rng(seed * 99), cards = Array.from({ length: 9 }, (_, i) => 'C' + i); let owned = 0;
     for (let i = 0; i < 20000; i++) { const k = r();
@@ -129,6 +144,7 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
   const page = await ctx.newPage(), errors = [];
   page.on('pageerror', e => errors.push(e.message)); page.on('console', m => m.type() === 'error' && errors.push(m.text()));
   const txt = async () => JSON.parse(await page.evaluate(() => render_game_to_text()));
+  const frames = n => page.evaluate(k => { for (let i = 0; i < k; i++) advanceTime(16.7); }, n); // draw every frame so effects really animate
   const press = async sel => vp.t ? page.locator(sel).tap({ force: true }) : page.locator(sel).click({ force: true });
   try {
     await page.goto(url + '?test'); await page.evaluate(() => advanceTime(100));
@@ -146,11 +162,12 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     await page.evaluate(() => { const s = __test.state, k = __test.nearest(); k.personality = 'bold'; k.x = s.player.x + 2.5; k.z = s.player.z - 2.5; k.trust = 0; k.state = 'wander'; k.timer = 99; k.moving = false; s.berries = 4; });
     await press('#btnCard'); await page.evaluate(() => advanceTime(50)); assert.equal((await txt()).cards, 0, 'card does nothing before trust');
     await press('#btnBerry'); await page.evaluate(() => advanceTime(300)); const d = await txt(); assert.equal(d.drops, 1); assert.equal(d.berries, 3);
-    await page.evaluate(() => advanceTime(1700)); await page.screenshot({ path: `${root}/shots/${vp.n}-2-feeding.png` });
-    await page.evaluate(() => advanceTime(1500)); await press('#btnBerry'); await page.evaluate(() => advanceTime(3500));
+    await frames(100); await page.screenshot({ path: `${root}/shots/${vp.n}-2-feeding.png` }); assert.ok(await page.evaluate(() => __test.fx()) > 0, 'eating throws crumbs');
+    await page.evaluate(() => advanceTime(1500)); await press('#btnBerry'); await page.evaluate(() => advanceTime(3300)); await frames(12);
     const e = await txt(); assert.equal(e.ready, 1, 'creature is ready after two berries'); assert.ok(/Tap a card/.test(e.toast || ''), 'ready message shows');
     await page.evaluate(() => advanceTime(600)); await page.screenshot({ path: `${root}/shots/${vp.n}-3-ready.png` });
-    const wild = e.wild; await press('#btnCard'); await page.evaluate(() => advanceTime(200));
+    const wild = e.wild; await press('#btnCard'); await frames(14);
+    assert.ok(await page.evaluate(() => __test.fx()) > 20, 'catch throws confetti'); assert.match(await page.locator('#cardPop').textContent(), /CAUGHT/, 'card pop-up names the catch');
     const f = await txt(); assert.equal(f.owned, 1, 'card caught it'); assert.equal(f.wild, wild - 1); assert.ok(/Caught/.test(f.toast || ''));
     await page.screenshot({ path: `${root}/shots/${vp.n}-4-caught.png` });
     await press('#btnCol'); await page.evaluate(() => advanceTime(50));
@@ -187,6 +204,15 @@ for (const vp of [{ n: 'chromebook', w: 1366, h: 768 }, { n: 'phone-app', w: 590
     await page.evaluate(() => advanceTime(100)); assert.notEqual(await page.evaluate(() => __test.state.out.map(e => e.id).join()), before, 'hut swapped who is out');
     assert.deepEqual(await page.evaluate(() => __test.problems()), [], 'no broken rules after the whole run');
     await press('#btnPen'); await page.evaluate(() => advanceTime(50)); g = await txt(); assert.equal(g.view, 'world'); assert.equal(await page.locator('#btnBerry').isVisible(), true);
+    // settings: effects toggle, backup code out, restore in
+    await press('#btnSet'); assert.equal((await txt()).mode, 'paused'); await page.screenshot({ path: `${root}/shots/${vp.n}-9-settings.png` });
+    await press('#btnFx'); assert.equal(await page.evaluate(() => __test.settings.fx), 'reduced'); await press('#btnFx'); assert.equal(await page.evaluate(() => __test.settings.fx), 'full');
+    await press('#btnBkCopy'); const code = await page.locator('#bkOut').inputValue(); assert.match(code, /^CARDLINGS1\./, 'backup code shown');
+    const had = (await txt()).owned; await page.evaluate(() => { const s = __test.state; for (const k of Object.keys(s.owned).slice(3)) delete s.owned[k]; s.out = s.out.filter(e => s.owned[e.id]); });
+    await page.locator('#bkIn').fill('not a code'); await press('#btnBkRestore'); assert.match(await page.locator('#bkMsg').textContent(), /not a Cardlings/);
+    await page.locator('#bkIn').fill(code); await press('#btnBkRestore'); assert.match(await page.locator('#bkMsg').textContent(), /replace/); assert.equal((await txt()).owned, 3, 'nothing replaced before confirming');
+    await press('#btnBkRestore'); assert.equal((await txt()).owned, had, 'restore brought every creature back'); assert.deepEqual(await page.evaluate(() => __test.problems()), []);
+    await press('#btnSetClose'); assert.equal((await txt()).mode, 'play');
     if (errors.length) throw new Error('console: ' + errors.join(' | '));
     console.log('  ok  ' + vp.n);
   } catch (err) { fails++; console.log('  FAIL ' + vp.n + '\n       ' + err.message.split('\n')[0]); await page.screenshot({ path: `${root}/shots/${vp.n}-FAIL.png` }).catch(() => {}); }

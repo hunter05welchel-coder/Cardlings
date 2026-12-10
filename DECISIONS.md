@@ -8,3 +8,5 @@
 - Pen: separate pen screen. Held card tap: anywhere, creature comes out as a follower; stays in the pen if left there. Pet care: no needs, just watch. Away time: frozen when closed.
 - Real NFC taps confirmed working on his phone via the GitHub Pages site.
 - A creature that is off its card (in the pen or following) leaves that card EMPTY: it can catch another creature. Take a pen creature out: touch it, then tap any empty card. Followers also free their card. Pen has no limit (only some shown walking at once). Touched creature + full card = swap.
+- Backup: 'whatever works best' -> Claude chose a backup code he copies himself (online sign-in comes later with trading).
+- Quality bar (2026-12-09): keep improving, it must not feel unfinished; visuals all the way down to particles, animations and ambiance (that was one example, the bar applies to everything).

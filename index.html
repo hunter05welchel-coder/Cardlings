@@ -39,6 +39,21 @@
   .row { display:flex; align-items:center; gap:10px; padding:8px 0; border-top:2px dashed #d8d2c0; }
   .swatch { width:34px; height:34px; border-radius:50%; border:3px solid var(--ink); flex:none; }
   .row b { font-size:16px; } .row small { display:block; opacity:.7; font-size:12px; }
+  .pill.bump { animation:bump .28s; } @keyframes bump { 40% { transform:scale(1.22); } }
+  #toast { transform:translateX(-50%) translateY(-8px); transition:opacity .2s, transform .2s; } #toast.on { transform:translateX(-50%) translateY(0); }
+  #vig { position:fixed; inset:0; pointer-events:none; background:radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(18,40,30,.28) 100%); }
+  #fade { position:fixed; inset:0; background:#f4fff0; opacity:0; pointer-events:none; }
+  .plus { position:fixed; pointer-events:none; font-weight:900; font-size:20px; color:#fff; text-shadow:0 2px 0 var(--ink), 0 -1px 0 var(--ink), 1px 0 0 var(--ink), -1px 0 0 var(--ink); animation:plus .9s ease-out forwards; }
+  @keyframes plus { from { transform:translate(-50%,-50%) scale(.6); opacity:0; } 20% { transform:translate(-50%,-90%) scale(1.2); opacity:1; } to { transform:translate(-50%,-240%) scale(1); opacity:0; } }
+  #cardPop { position:fixed; left:50%; bottom:max(110px, 16%); width:150px; margin-left:-75px; background:var(--card); border:4px solid var(--ink); border-radius:14px; box-shadow:0 6px 0 var(--ink); padding:10px 8px; text-align:center; pointer-events:none; opacity:0; }
+  #cardPop.go { animation:cardpop 2s cubic-bezier(.2,1.3,.4,1) forwards; }
+  @keyframes cardpop { 0% { transform:translateY(60px) rotate(-8deg) scale(.6); opacity:0; } 14% { transform:translateY(0) rotate(2deg) scale(1.05); opacity:1; } 22% { transform:rotate(0) scale(1); } 80% { transform:translateY(0); opacity:1; } 100% { transform:translateY(-30px) scale(.9); opacity:0; } }
+  #cardPop .sw { width:54px; height:54px; border-radius:50%; border:4px solid var(--ink); margin:2px auto 6px; } #cardPop b { display:block; font-size:16px; } #cardPop small { font-size:12px; opacity:.75; font-weight:700; }
+  #cardPop .tag { display:inline-block; background:var(--gold); border:2px solid var(--ink); border-radius:8px; font-size:11px; font-weight:900; padding:1px 7px; margin-bottom:4px; }
+  .panel textarea { width:100%; height:64px; font:12px monospace; border:3px solid var(--ink); border-radius:10px; padding:6px; resize:none; }
+  .setrow { display:flex; align-items:center; gap:10px; padding:8px 0; border-top:2px dashed #d8d2c0; flex-wrap:wrap; } .setrow b { flex:1; min-width:120px; }
+  .small { font-size:14px !important; padding:8px 12px !important; min-height:44px !important; } #bkMsg { font-size:13px; font-weight:700; min-height:18px; }
+  @media (max-height: 340px) { #cardPop { bottom:70px; transform-origin:bottom; scale:.75; } }
   #flash { position:fixed; inset:0; background:#fff; opacity:0; pointer-events:none; transition:opacity .5s; }
   #dbg { position:fixed; left:8px; bottom:8px; display:none; gap:6px; flex-wrap:wrap; pointer-events:auto; max-width:60%; }
   #dbg button { font-size:12px; padding:6px 8px; border-radius:8px; border:2px solid var(--ink); background:#fff; min-height:36px; }
@@ -54,6 +69,7 @@
     <div class="pill" id="berryPill"><span class="dot"></span><span id="berries">0</span></div>
     <button class="pill" id="btnCol"><span class="cardico"></span><span id="cards">0</span></button>
     <span class="pill" id="nfc" style="display:none"></span>
+    <button class="pill" id="btnSet" style="margin-left:auto" aria-label="Settings">&#9881;</button>
   </div>
   <div id="toast"></div>
   <div class="actions">
@@ -62,6 +78,9 @@
     <button class="act" id="btnCard">CARD</button>
   </div>
 </div>
+<div id="vig"></div>
+<div id="cardPop"><span class="tag" id="cpTag"></span><div class="sw" id="cpSw"></div><b id="cpName"></b><small id="cpSub"></small></div>
+<div id="fade"></div>
 <div id="dbg"></div>
 <div id="flash"></div>
 <div id="ver" style="position:fixed;left:6px;bottom:4px;font-size:10px;font-weight:700;opacity:.55;pointer-events:none"></div>
@@ -84,6 +103,20 @@
     <h2>Your creatures</h2>
     <div id="colList"></div>
     <p style="margin-top:12px"><button class="big" id="btnColClose">Back</button></p>
+  </div>
+</div>
+<div class="screen" id="set" style="display:none">
+  <div class="panel">
+    <h2>Settings</h2>
+    <div class="setrow"><b>Effects</b><button class="big small" id="btnFx">Full</button></div>
+    <div class="setrow"><b>Sound</b><input type="range" id="vol" min="0" max="100" value="50" style="flex:1;min-width:120px;height:44px"></div>
+    <div class="setrow"><b>Backup</b><button class="big small" id="btnBkCopy">Copy backup code</button></div>
+    <p>Keep the code somewhere safe (notes, email to yourself). It holds every creature and which card each is on.</p>
+    <textarea id="bkOut" readonly style="display:none"></textarea>
+    <div class="setrow"><b>Restore</b><button class="big small" id="btnBkRestore">Restore from code</button></div>
+    <textarea id="bkIn" placeholder="Paste a backup code here, then press Restore from code"></textarea>
+    <p id="bkMsg"></p>
+    <p style="margin-top:10px"><button class="big" id="btnSetClose">Back</button> <small id="setVer" style="opacity:.6;font-weight:700"></small></p>
   </div>
 </div>
 <script type="module" src="/src/main.js"></script>

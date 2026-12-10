@@ -1,7 +1,7 @@
 import { CFG } from './config.js';
 import * as SIM from './sim/sim.js';
 import { createRenderer } from './render/render.js';
-import { sfx, unlockAudio } from './audio/audio.js';
+import { sfx, unlockAudio, setVolume } from './audio/audio.js';
 
 const $ = id => document.getElementById(id);
 const TEST = new URLSearchParams(location.search).has('test');
@@ -15,7 +15,7 @@ const save = () => { if (TEST) return; try { localStorage.setItem(SAVE_KEY, JSON
 
 let state = SIM.newGame(Date.now() % 100000, load());
 state.mode = 'menu';
-const R = createRenderer($('c'));
+const R = createRenderer($('c'), { test: TEST });
 
 // ---------- input ----------
 const keys = new Set(); const stick = { on: false, id: null, ox: 0, oy: 0, mx: 0, mz: 0 };
@@ -91,8 +91,13 @@ function renderCollection() {
 }
 let toastTimer = 0, uiToast = null;
 function toast(text) { uiToast = text; toastTimer = CFG.toastTime; }
+const hudLast = {};
+function setCount(id, pill, val) { if (hudLast[id] === val) return; const el = $(pill); if (hudLast[id] !== undefined) { el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); } hudLast[id] = val; $(id).textContent = val; }
+function plus(text, x, y, z) { const p = R.toScreen(x, y, z), el = document.createElement('div'); el.className = 'plus'; el.textContent = text; el.style.left = p.x + 'px'; el.style.top = p.y + 'px'; document.body.append(el); el.addEventListener('animationend', () => el.remove()); setTimeout(() => el.remove(), 1500); }
+function cardPop(tag, e) { $('cpTag').textContent = tag; $('cpSw').style.background = `hsl(${Math.round(e.hue * 360)} 68% 56%)`; $('cpName').textContent = e.name; $('cpSub').textContent = e.species + (e.shiny ? ' \u2605' : '');
+  const el = $('cardPop'); el.classList.remove('go'); void el.offsetWidth; el.classList.add('go'); }
 function syncHud(dt) {
-  $('berries').textContent = state.berries; $('cards').textContent = Object.keys(state.owned).length;
+  setCount('berries', 'berryPill', state.berries); setCount('cards', 'btnCol', Object.keys(state.owned).length);
   if (toastTimer > 0) { toastTimer -= dt; if (toastTimer <= 0) uiToast = null; }
   const text = state.toast || uiToast, el = $('toast');
   if (text) { el.textContent = text; el.classList.add('on'); } else el.classList.remove('on');
@@ -100,14 +105,38 @@ function syncHud(dt) {
   const pen = state.view === 'pen'; $('btnBerry').style.display = pen ? 'none' : ''; $('btnPen').textContent = pen ? 'WILD' : 'PEN';
 }
 function handleEvents() {
-  for (const e of state.events) { sfx[e.type]?.();
-    if (e.type === 'caught') { R.burst(e.x, e.z, e.hue); const f = $('flash'); f.style.transition = 'none'; f.style.opacity = 0.8; requestAnimationFrame(() => { f.style.transition = 'opacity .5s'; f.style.opacity = 0; });
+  for (const e of state.events) { sfx[e.type]?.(); R.event(e);
+    if (e.type === 'pick') plus('+' + e.n, e.x, 1.2, e.z);
+    if (e.type === 'caught') { cardPop('CAUGHT', e); const f = $('flash'); f.style.transition = 'none'; f.style.opacity = 0.55; requestAnimationFrame(() => { f.style.transition = 'opacity .5s'; f.style.opacity = 0; });
       try { navigator.vibrate?.([40, 40, 120]); } catch {} }
-    if (e.type === 'cardOut' || e.type === 'cardIn') { R.burst(e.x, e.z, e.hue); try { navigator.vibrate?.(25); } catch {} }
-    if (e.type === 'ready') { try { navigator.vibrate?.(30); } catch {} }
+    if (e.type === 'cardOut') { cardPop('CARD EMPTY', e); try { navigator.vibrate?.(25); } catch {} }
+    if (e.type === 'cardIn') { cardPop('ON CARD', e); try { navigator.vibrate?.(25); } catch {} }
+    if (e.type === 'view') { const f = $('fade'); f.style.transition = 'none'; f.style.opacity = 1; requestAnimationFrame(() => requestAnimationFrame(() => { f.style.transition = 'opacity .45s'; f.style.opacity = 0; })); }
+    if (e.type === 'ready' || e.type === 'pet') { try { navigator.vibrate?.(e.type === 'pet' ? 12 : 30); } catch {} }
     if (e.type === 'cardHeld' || e.type === 'cardBlank') uiToast = null; }
   state.events.length = 0;
 }
+
+// ---------- settings: effects, sound, backup code ----------
+const SET_KEY = 'cardlings-settings';
+const settings = (() => { try { return { fx: 'full', vol: 50, ...JSON.parse(localStorage.getItem(SET_KEY) || '{}') }; } catch { return { fx: 'full', vol: 50 }; } })();
+function applySettings() { R.setQuality(settings.fx === 'full' ? 1 : CFG.fx.reduced); setVolume(settings.vol / 100); $('btnFx').textContent = settings.fx === 'full' ? 'Full' : 'Reduced'; $('vol').value = settings.vol;
+  $('vig').style.display = settings.fx === 'full' ? '' : 'none'; try { localStorage.setItem(SET_KEY, JSON.stringify(settings)); } catch {} }
+$('btnSet').addEventListener('click', () => { if (state.mode !== 'play') return; state.mode = 'paused'; $('bkMsg').textContent = ''; $('bkOut').style.display = 'none'; $('setVer').textContent = 'Cardlings v' + VERSION; $('set').style.display = 'flex'; });
+$('btnSetClose').addEventListener('click', () => { $('set').style.display = 'none'; state.mode = 'play'; });
+$('btnFx').addEventListener('click', () => { settings.auto = false; settings.fx = settings.fx === 'full' ? 'reduced' : 'full'; applySettings(); });
+$('vol').addEventListener('input', e => { settings.vol = +e.target.value; applySettings(); });
+$('btnBkCopy').addEventListener('click', () => { const code = SIM.exportCode(state), out = $('bkOut'); out.value = code; out.style.display = 'block';
+  const done = ok => { $('bkMsg').textContent = ok ? 'Backup code copied. Paste it somewhere safe.' : 'Could not copy by itself. Press and hold the code above and choose Copy.'; };
+  try { navigator.clipboard.writeText(code).then(() => done(true), () => done(false)); } catch { done(false); } });
+let pendingRestore = null;
+$('btnBkRestore').addEventListener('click', () => { const btn = $('btnBkRestore'), msg = $('bkMsg');
+  if (pendingRestore) { try { localStorage.setItem(SAVE_KEY + '-before-restore', JSON.stringify(SIM.saveData(state))); } catch {}
+    state = SIM.newGame(Date.now() % 100000, pendingRestore.data); state.mode = 'paused'; save(); msg.textContent = `Restored ${pendingRestore.creatures} creatures.`; pendingRestore = null; btn.textContent = 'Restore from code'; $('bkIn').value = ''; return; }
+  const r = SIM.importCode($('bkIn').value); if (!r.ok) { msg.textContent = r.error; return; }
+  pendingRestore = r; btn.textContent = 'Yes, replace my game'; msg.textContent = `This code has ${r.creatures} creatures and ${r.berries} berries. It will replace the ${Object.keys(state.owned).length} creatures you have now. Press again to confirm.`; });
+$('bkIn').addEventListener('input', () => { pendingRestore = null; $('btnBkRestore').textContent = 'Restore from code'; });
+applySettings();
 
 // hidden debug panel: tap the berry counter 5 times
 let dbgTaps = 0;
@@ -131,7 +160,13 @@ $('ver').textContent = 'v' + VERSION;
 // ---------- loop ----------
 const STEP = 1000 / 60; let acc = 0, last = performance.now(), manual = TEST;
 function step(dt) { readInput(); SIM.update(state, dt, input); handleEvents(); syncHud(dt); }
+// If the phone can't keep up, quietly lower sharpness first, then effects (unless Hunter picked a setting himself).
+const perf = { ts: [], stage: 0 };
+function watchSpeed(ms) { if (TEST || perf.stage > 1 || state.mode !== 'play' || settings.auto === false) return; perf.ts.push(ms); if (perf.ts.length < CFG.perf.frames) return;
+  const med = perf.ts.sort((a, b) => a - b)[perf.ts.length >> 1]; perf.ts = []; if (med < CFG.perf.slowMs) { perf.stage = 2; return; }
+  if (perf.stage++ === 0) R.setScale(1); else { settings.fx = 'reduced'; applySettings(); } }
 function frame(now) {
+  watchSpeed(now - (frame.prev ?? now)); frame.prev = now;
   if (!manual) { acc += Math.min(now - last, 250); last = now; while (acc >= STEP) { step(STEP / 1000); acc -= STEP; } }
   R.draw(state); requestAnimationFrame(frame);
 }
@@ -141,5 +176,5 @@ requestAnimationFrame(frame);
 window.advanceTime = ms => { manual = true; for (let i = 0, n = Math.max(1, Math.round(ms / STEP)); i < n; i++) step(STEP / 1000); R.draw(state); };
 window.render_game_to_text = () => SIM.toText(state);
 window.__test = { newGame(seed) { state = SIM.newGame(seed); $('start').style.display = 'none'; return state; },
-  get state() { return state; }, tapCard: onCard, VERSION, problems: () => SIM.problems(state), setView: v => SIM.setView(state, v), pet: id => SIM.pet(state, id), pick: (x, y) => R.pick(x, y, state),
+  get state() { return state; }, fx: () => R.fxCount(), settings, tapCard: onCard, VERSION, problems: () => SIM.problems(state), setView: v => SIM.setView(state, v), pet: id => SIM.pet(state, id), pick: (x, y) => R.pick(x, y, state),
   grant(n) { for (let i = 0; i < n; i++) { const t = SIM.makeTraits(1000 + i * 37), id = 'g' + i; state.owned[id] = { ...t, id, cardId: 'grant-' + i, level: 1, caughtAt: i, where: 'card', active: false }; } }, throwBerry: doBerry, nearest, CFG };

@@ -106,7 +106,7 @@ export function update(s, dt, input) {
       const take = Math.min(b.berries, CFG.berry.max - s.berries);
       s.berries += take; b.berries -= take;
       if (b.berries === 0) b.regrow = CFG.berry.regrow;
-      emit(s, 'pick', { n: take }); say(s, `Picked ${take} berr${take > 1 ? 'ies' : 'y'}`);
+      emit(s, 'pick', { n: take, x: b.x, z: b.z }); say(s, `Picked ${take} berr${take > 1 ? 'ies' : 'y'}`);
     }
   }
 
@@ -119,7 +119,7 @@ export function update(s, dt, input) {
     if (!ready && running && d < C.noticeRadius * P.skittish && c.state !== 'flee') {
       c.state = 'flee'; c.timer = 1.6; c.target = null;
       c.trust = Math.max(0, c.trust - P.scareLoss);
-      emit(s, 'scare', { id: c.id });
+      emit(s, 'scare', { id: c.id, x: c.x, z: c.z });
     }
     if (c.state === 'flee') {
       c.dir = Math.atan2(c.x - p.x, c.z - p.z);
@@ -133,8 +133,8 @@ export function update(s, dt, input) {
         const was = c.trust;
         c.trust = Math.min(1, c.trust + P.trust);
         c.state = 'wander'; c.timer = 1.5;
-        emit(s, 'ate', { id: c.id });
-        if (was < 1 && c.trust >= 1) { emit(s, 'ready', { id: c.id }); say(s, `${c.species} trusts you. Tap a card to catch it!`); }
+        emit(s, 'ate', { id: c.id, x: c.x, z: c.z, size: c.size });
+        if (was < 1 && c.trust >= 1) { emit(s, 'ready', { id: c.id, x: c.x, z: c.z, size: c.size }); say(s, `${c.species} trusts you. Tap a card to catch it!`); }
       }
       continue;
     }
@@ -146,7 +146,7 @@ export function update(s, dt, input) {
     }
     if (c.state === 'toBerry' && c.target) {
       const b = c.target, bd = dist(c, b);
-      if (bd < 0.5) { s.drops.splice(s.drops.indexOf(b), 1); c.target = null; c.state = 'eat'; c.timer = C.eatTime; emit(s, 'eatStart', { id: c.id }); }
+      if (bd < 0.5) { s.drops.splice(s.drops.indexOf(b), 1); c.target = null; c.state = 'eat'; c.timer = C.eatTime; emit(s, 'eatStart', { id: c.id, x: c.x, z: c.z }); }
       else { c.dir = Math.atan2(b.x - c.x, b.z - c.z);
         moveWithCollisions(s, c, Math.sin(c.dir) * C.eatSpeed * dt, Math.cos(c.dir) * C.eatSpeed * dt, 0.4); }
       continue;
@@ -299,13 +299,13 @@ function updatePen(s, dt) {
     } else if (e.state === 'walk') { if (go(e, e.tx, e.tz, P.walkSpeed) < 0.15 || e.timer <= 0) { e.state = 'idle'; e.timer = 1 + s.r() * 2.5; }
     } else if (e.state === 'visit') {
       if (!o || e.timer <= 0) { e.state = 'idle'; e.timer = 1; e.other = null; }
-      else if (go(e, o.x, o.z, P.walkSpeed * 1.4) < 1.3) { setEmote(e, 'heart'); if (o.state !== 'nap') setEmote(o, 'heart'); e.hopT = 0.5; emit(s, 'greet');
+      else if (go(e, o.x, o.z, P.walkSpeed * 1.4) < 1.3) { setEmote(e, 'heart'); if (o.state !== 'nap') setEmote(o, 'heart'); e.hopT = 0.5; emit(s, 'greet', { x: (e.x + o.x) / 2, z: (e.z + o.z) / 2 });
         roam(e); e.timer = 6; }
     } else if (e.state === 'chase') {
       if (!o || e.timer <= 0) { e.state = 'idle'; e.timer = 1.5; e.other = null; }
       else { const d = go(e, o.x, o.z, P.chaseSpeed);
         if (d < 3.2 && o.state !== 'run' && o.state !== 'nap') { o.state = 'run'; o.other = e; o.timer = 2.2; setEmote(o, 'bang', 0.9); }
-        if (d < 1.0) { setEmote(e, 'note'); setEmote(o, 'note'); e.hopT = o.hopT = 0.5; emit(s, 'tag'); roam(e);
+        if (d < 1.0) { setEmote(e, 'note'); setEmote(o, 'note'); e.hopT = o.hopT = 0.5; emit(s, 'tag', { x: o.x, z: o.z }); roam(e);
           if (o.state === 'run') { o.state = 'idle'; o.timer = 1.5; o.other = null; } } }
     } else if (e.state === 'run') {
       if (!o || e.timer <= 0) { e.state = 'idle'; e.timer = 1; e.other = null; }
@@ -325,7 +325,7 @@ function updatePen(s, dt) {
 export function pet(s, id) {
   const e = s.out.find(x => x.id === id); if (!e || s.mode !== 'play') return false;
   if (e.state === 'nap') { e.state = 'idle'; e.timer = 1.5; }
-  setEmote(e, 'heart', 1.4); e.hopT = 0.6; s.selected = id; s.selT = CFG.pen.selectTime; emit(s, 'pet'); return true;
+  setEmote(e, 'heart', 1.4); e.hopT = 0.6; s.selected = id; s.selT = CFG.pen.selectTime; emit(s, 'pet', { x: e.x, z: e.z, size: e.size }); return true;
 }
 
 // A card was tapped. The card gives us only its ID; everything else lives in the game.
@@ -334,7 +334,7 @@ export function tapCard(s, cardId) {
   if (!cardId || s.mode !== 'play') return { result: 'bad' };
   const rec = onCard(s, cardId), place = s.view === 'pen' ? 'pen' : 'follow';
   const selRec = s.selected && s.owned[s.selected]?.where === place ? s.owned[s.selected] : null;
-  const pop = (type, e, hue) => emit(s, type, { cardId, x: e.x, z: e.z, hue });
+  const pop = (type, e, hue) => emit(s, type, { cardId, x: e.x, z: e.z, hue, name: e.name, species: e.species, size: e.size });
   const pickUp = r => { const e = s.out.find(x => x.id === r.id); pop('cardIn', e, r.hue); putOnCard(s, r, cardId); };
   if (s.view === 'pen') {
     if (rec && selRec) { const e = s.out.find(x => x.id === selRec.id), at = { x: e.x, z: e.z }; pop('cardIn', e, selRec.hue);
@@ -352,12 +352,25 @@ export function tapCard(s, cardId) {
     const id = newId(s), record = { id, cardId, seed: c.seed, family: c.family, species: c.species, hue: c.hue, size: c.size,
       personality: c.personality, shiny: c.shiny, name: c.name, level: 1, caughtAt: Date.now(), where: 'card', active: false };
     s.owned[id] = record; s.creatures.splice(s.creatures.indexOf(c), 1);
-    say(s, `Caught ${c.name} the ${c.species}! Tap the card again to bring it out.`); emit(s, 'caught', { cardId, x: c.x, z: c.z, hue: c.hue });
+    say(s, `Caught ${c.name} the ${c.species}! Tap the card again to bring it out.`); emit(s, 'caught', { cardId, x: c.x, z: c.z, hue: c.hue, size: c.size, name: c.name, species: c.species, shiny: c.shiny });
     return { result: 'caught', record };
   }
   const back = selRec || s.owned[s.out.find(e => e.place === 'follow')?.id];
   if (back) { pickUp(back); say(s, `${back.name} is on this card now.`); return { result: 'in', record: back }; }
   say(s, 'Empty card. Earn a creature\'s trust first, then tap.'); emit(s, 'cardBlank', { cardId }); return { result: 'blank' };
+}
+
+// ---------- backup codes: the whole save as text Hunter can keep anywhere ----------
+const hash = str => { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+export function exportCode(s) { const body = btoa(unescape(encodeURIComponent(JSON.stringify(saveData(s))))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); return `CARDLINGS1.${body}.${hash(body)}`; }
+export function importCode(text) {
+  const m = String(text || '').replace(/\s+/g, '').match(/CARDLINGS1\.([A-Za-z0-9_-]+)\.([a-z0-9]+)/);
+  if (!m) return { ok: false, error: 'That is not a Cardlings backup code.' };
+  if (hash(m[1]) !== m[2]) return { ok: false, error: 'That code is damaged or cut short. Copy the whole thing again.' };
+  try { const data = JSON.parse(decodeURIComponent(escape(atob(m[1].replace(/-/g, '+').replace(/_/g, '/')))));
+    const n = Object.keys(repair(data.owned && typeof data.owned === 'object' ? data.owned : {})).length;
+    return { ok: true, data, creatures: n, berries: data.berries ?? 0 }; }
+  catch { return { ok: false, error: 'That code could not be read.' }; }
 }
 
 export function saveData(s) { return { v: 2, berries: s.berries, owned: s.owned }; }

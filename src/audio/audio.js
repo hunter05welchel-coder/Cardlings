@@ -1,5 +1,6 @@
 // Placeholder blips for the first slice. Real recorded sounds replace these later.
 let ctx = null, vol = 0.5;
+export const setVolume = v => { vol = v; };
 export function unlockAudio() { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch {} }
 function tone(f, d, type = 'sine', when = 0, g = 0.25) {
   if (!ctx) return; const t = ctx.currentTime + when, o = ctx.createOscillator(), a = ctx.createGain();

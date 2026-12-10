@@ -27,6 +27,8 @@ export const CFG = {
   },
   pen: { radius: 7.5, active: 14, selectTime: 10, hut: { x: 4.8, z: -4.6 }, followMax: 3, walkSpeed: 1.4, chaseSpeed: 3.6, followGap: 1.7 },
   camera: { height: 17, back: 11, fov: 46 },
+  fx: { maxParticles: 420, maxSprites: 36, motes: 46, moteBox: 34, butterflies: 5, clouds: 3, cloudShade: 0.16, grass: 1100, flowers: 150, rocks: 26, reduced: 0.35 },
+  perf: { frames: 150, slowMs: 22 },   // median frame time above this = phone is struggling
   toastTime: 3.2,
   cardRepeatMs: 1800,   // ignore the same real card read again within this time
 };
